@@ -94,12 +94,13 @@ if(NOT TARGET openavx::openavx)
   if(TARGET openavx_core)
     target_compile_options(openavx_core PRIVATE $<$<C_COMPILER_ID:MSVC>:/WX-> $<$<NOT:$<C_COMPILER_ID:MSVC>>:-Wno-error>)
   endif()
+  if(APPLE AND TARGET openavx)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/openavx_xcode_stub.c" "/* Xcode stub */\n")
+    target_sources(openavx PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/openavx_xcode_stub.c")
+  endif()
 endif()
 
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openavx::openavx)
-if(WIN32)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ws2_32)
-endif()
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE openavx::openavx $<$<PLATFORM_ID:Windows>:ws2_32>)
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
 
