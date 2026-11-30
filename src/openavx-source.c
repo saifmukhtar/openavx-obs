@@ -356,9 +356,7 @@ void openavx_source_global_init(void)
 		obs_log(LOG_WARNING, "[source] failed to start background discovery thread");
 	}
 
-	if (obs_frontend_add_event_callback) {
-		obs_frontend_add_event_callback(on_frontend_event_cb, NULL);
-	}
+	obs_frontend_add_event_callback(on_frontend_event_cb, NULL);
 }
 
 void openavx_source_global_shutdown(void)
@@ -366,9 +364,7 @@ void openavx_source_global_shutdown(void)
 	if (!g_disc_lock_init)
 		return;
 
-	if (obs_frontend_remove_event_callback) {
-		obs_frontend_remove_event_callback(on_frontend_event_cb, NULL);
-	}
+	obs_frontend_remove_event_callback(on_frontend_event_cb, NULL);
 
 	os_atomic_store_bool(&g_disc_running, false);
 	if (g_disc_wake)
@@ -1640,14 +1636,10 @@ static void update_tally_from_obs(struct openavx_source *src)
 	 * In OBS, obs_source_showing() returns true when active on Program.
 	 * Only flag PREVIEW if in Studio Mode and source is visible on preview scene,
 	 * OR if the source is showing on screen without being active on Program (!active && showing). */
-	bool in_studio_mode = false;
-	if (obs_frontend_preview_program_mode_active) {
-		in_studio_mode = obs_frontend_preview_program_mode_active();
-	}
+	bool in_studio_mode = obs_frontend_preview_program_mode_active();
 
 	if (in_studio_mode) {
-		obs_source_t *p_scene_src =
-			obs_frontend_get_current_preview_scene ? obs_frontend_get_current_preview_scene() : NULL;
+		obs_source_t *p_scene_src = obs_frontend_get_current_preview_scene();
 		if (p_scene_src) {
 			obs_scene_t *p_scene = obs_scene_from_source(p_scene_src);
 			if (p_scene) {
@@ -1670,7 +1662,7 @@ static void update_tally_from_obs(struct openavx_source *src)
 	}
 
 	/* Recording tally: if OBS is actively recording and the source is active or showing */
-	if (obs_frontend_recording_active && obs_frontend_recording_active()) {
+	if (obs_frontend_recording_active()) {
 		if (active || showing) {
 			flags |= OAVX_TALLY_RECORDING;
 		}

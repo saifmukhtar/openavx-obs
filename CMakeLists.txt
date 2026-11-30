@@ -67,14 +67,15 @@ option(OPENAVX_BUNDLE_RUNTIME "Copy/install libopenavx runtime library alongside
 find_package(openavx CONFIG QUIET)
 
 if(NOT TARGET openavx::openavx)
+  set(_openavx_saved_werror "${CMAKE_COMPILE_WARNING_AS_ERROR}")
+  set(CMAKE_COMPILE_WARNING_AS_ERROR OFF)
+  set(BUILD_TOOLS OFF CACHE BOOL "Build OpenAVX CLI utilities" FORCE)
+  set(BUILD_TESTING OFF CACHE BOOL "Build OpenAVX automated test suites" FORCE)
+  set(BUILD_BENCHMARKS OFF CACHE BOOL "Build OpenAVX benchmark and stress harnesses" FORCE)
   if(EXISTS "${OPENAVX_DIR}/CMakeLists.txt")
-    set(BUILD_TOOLS OFF CACHE BOOL "Build OpenAVX CLI utilities" FORCE)
-    set(BUILD_TESTING OFF CACHE BOOL "Build OpenAVX automated test suites" FORCE)
     add_subdirectory("${OPENAVX_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/openavx_sub" EXCLUDE_FROM_ALL)
   elseif(OPENAVX_FETCH_GIT)
     include(FetchContent)
-    set(BUILD_TOOLS OFF CACHE BOOL "Build OpenAVX CLI utilities" FORCE)
-    set(BUILD_TESTING OFF CACHE BOOL "Build OpenAVX automated test suites" FORCE)
     FetchContent_Declare(
       openavx
       GIT_REPOSITORY https://github.com/saifmukhtar/openavx.git
@@ -88,6 +89,10 @@ if(NOT TARGET openavx::openavx)
       "libopenavx not found. Install OpenAVX (CMAKE_PREFIX_PATH), place core repo at '${OPENAVX_DIR}', "
       "pass -DOPENAVX_DIR=..., or enable -DOPENAVX_FETCH_GIT=ON."
     )
+  endif()
+  set(CMAKE_COMPILE_WARNING_AS_ERROR "${_openavx_saved_werror}")
+  if(TARGET openavx_core)
+    target_compile_options(openavx_core PRIVATE $<$<C_COMPILER_ID:MSVC>:/WX-> $<$<NOT:$<C_COMPILER_ID:MSVC>>:-Wno-error>)
   endif()
 endif()
 
