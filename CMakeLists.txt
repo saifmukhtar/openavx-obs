@@ -60,7 +60,7 @@ set(
   CACHE PATH
   "Path to OpenAVX core repository when not pre-installed"
 )
-set(OPENAVX_GIT_TAG "v0.2.2" CACHE STRING "Git tag used if OPENAVX_FETCH_GIT is enabled")
+set(OPENAVX_GIT_TAG "v0.3.0" CACHE STRING "Git tag used if OPENAVX_FETCH_GIT is enabled")
 option(OPENAVX_FETCH_GIT "Fetch OpenAVX from GitHub if not installed or present in OPENAVX_DIR" ON)
 option(OPENAVX_BUNDLE_RUNTIME "Copy/install libopenavx runtime library alongside plugin binary" ON)
 

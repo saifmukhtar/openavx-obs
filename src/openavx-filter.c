@@ -353,13 +353,13 @@ static bool openavx_filter_start_stream_locked(struct openavx_filter *filter)
 		}
 	}
 
-	oavx_speedhq_set_quality((uint8_t)filter->speedhq_quality);
-
 	filter->stream = oavx_stream_open(filter->ctx, &cfg);
 	if (!filter->stream) {
 		obs_log(LOG_ERROR, "[filter] failed to open transmission stream '%s'", resolved_name);
 		return false;
 	}
+
+	oavx_stream_set_video_quality(filter->stream, (uint8_t)filter->speedhq_quality);
 
 	oavx_audio_compression_mode_e ac = sanitize_audio_compression(filter->audio_compression);
 	if (ac != OAVX_AUDIO_COMPRESSION_OFF)
@@ -574,7 +574,7 @@ static void openavx_filter_update(void *data, obs_data_t *settings)
 		   !filter->stream) {
 		openavx_filter_start_stream_locked(filter);
 	} else if (filter->stream) {
-		oavx_speedhq_set_quality((uint8_t)new_q);
+		oavx_stream_set_video_quality(filter->stream, (uint8_t)new_q);
 		oavx_stream_set_audio_compression(filter->stream, (oavx_audio_compression_mode_e)new_ac, 128);
 		if (new_vc == OPENAVX_VC_H264)
 			oavx_stream_set_video_compression(filter->stream, OAVX_FOURCC_VIDEO_TYPE_H264,

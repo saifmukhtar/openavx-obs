@@ -569,7 +569,7 @@ static void openavx_output_update(void *data, obs_data_t *settings)
 	out->rtsp_port = (uint16_t)new_rtsp_port;
 
 	if (out->stream) {
-		oavx_speedhq_set_quality((uint8_t)new_q);
+		oavx_stream_set_video_quality(out->stream, (uint8_t)new_q);
 		oavx_stream_set_audio_compression(out->stream, (oavx_audio_compression_mode_e)new_ac, 128);
 		if (new_vc == OPENAVX_VC_H264)
 			oavx_stream_set_video_compression(out->stream, OAVX_FOURCC_VIDEO_TYPE_H264,
@@ -736,8 +736,6 @@ static bool openavx_output_start(void *data)
 		cfg.keyframe_interval = out->keyframe_interval ? out->keyframe_interval : 60;
 	}
 
-	oavx_speedhq_set_quality((uint8_t)speedhq_q);
-
 	out->stream = oavx_stream_open(out->ctx, &cfg);
 	if (!out->stream) {
 		pthread_mutex_unlock(&out->lock);
@@ -745,6 +743,8 @@ static bool openavx_output_start(void *data)
 		obs_output_set_last_error(out->output, "Failed to open OpenAVX transmission stream");
 		return false;
 	}
+
+	oavx_stream_set_video_quality(out->stream, (uint8_t)speedhq_q);
 
 	if (audio_comp != OAVX_AUDIO_COMPRESSION_OFF)
 		oavx_stream_set_audio_compression(out->stream, audio_comp, 128);
