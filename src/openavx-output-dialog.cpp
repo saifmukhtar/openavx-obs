@@ -244,12 +244,17 @@ OpenAVXOutputDialog::OpenAVXOutputDialog(QWidget *parent) : QDialog(parent)
 	m_audioComp->addItem(obsText("OpenAVX.Output.AudioCompression.Adaptive"), OAVX_AUDIO_COMPRESSION_ADAPTIVE);
 	m_audioComp->addItem(obsText("OpenAVX.Output.AudioCompression.Manual"), OAVX_AUDIO_COMPRESSION_MANUAL);
 
+	m_audioTrack = new QComboBox(encGroup);
+	for (int t = 1; t <= MAX_AUDIO_MIXES; ++t)
+		m_audioTrack->addItem(QStringLiteral("Track %1").arg(t), t);
+
 	m_encForm->addRow(obsText("OpenAVX.Output.VideoCompression") + ":", m_videoComp);
 	m_encForm->addRow(obsText("OpenAVX.Output.SpeedHQQuality") + ":", m_qualityRowWidget);
 	m_encForm->addRow(obsText("OpenAVX.Output.Bitrate") + ":", m_bitrateKbps);
 	m_encForm->addRow(obsText("OpenAVX.Output.KeyframeInterval") + ":", m_keyframeInterval);
 	m_encForm->addRow(obsText("OpenAVX.Output.ColorFormat") + ":", m_colorFormat);
 	m_encForm->addRow(obsText("OpenAVX.Output.AudioCompression") + ":", m_audioComp);
+	m_encForm->addRow(obsText("OpenAVX.Output.AudioTrack") + ":", m_audioTrack);
 
 	m_videoComp->setToolTip(obsText("OpenAVX.Output.Tip.VideoCompression"));
 	m_speedhqQuality->setToolTip(obsText("OpenAVX.Output.Tip.SpeedHQQuality"));
@@ -257,6 +262,7 @@ OpenAVXOutputDialog::OpenAVXOutputDialog(QWidget *parent) : QDialog(parent)
 	m_keyframeInterval->setToolTip(obsText("OpenAVX.Output.Tip.KeyframeInterval"));
 	m_colorFormat->setToolTip(obsText("OpenAVX.Output.Tip.ColorFormat"));
 	m_audioComp->setToolTip(obsText("OpenAVX.Output.Tip.AudioCompression"));
+	m_audioTrack->setToolTip(obsText("OpenAVX.Output.Tip.AudioTrack"));
 
 	encodingLayout->addWidget(encGroup);
 	encodingLayout->addStretch(1);
@@ -444,6 +450,7 @@ void OpenAVXOutputDialog::loadConfigToUi(const struct openavx_output_config &cfg
 	m_failoverTarget->setText(QString::fromUtf8(cfg.failover_target));
 	selectComboData(m_colorFormat, cfg.color_format);
 	selectComboData(m_audioComp, cfg.audio_compression);
+	selectComboData(m_audioTrack, cfg.audio_track);
 	selectComboData(m_transport, cfg.transport);
 
 	onVideoCompressionChanged(m_videoComp->currentIndex());
@@ -477,6 +484,7 @@ struct openavx_output_config OpenAVXOutputDialog::readConfigFromUi() const
 	copyQStringToBuf(m_failoverTarget->text(), cfg.failover_target, sizeof(cfg.failover_target));
 	cfg.color_format = m_colorFormat->currentData().toInt();
 	cfg.audio_compression = m_audioComp->currentData().toInt();
+	cfg.audio_track = m_audioTrack->currentData().toInt();
 	cfg.transport = m_transport->currentData().toInt();
 	return cfg;
 }

@@ -84,6 +84,7 @@ private:
 	QLineEdit *m_failoverTarget = nullptr;
 	QComboBox *m_colorFormat = nullptr;
 	QComboBox *m_audioComp = nullptr;
+	QComboBox *m_audioTrack = nullptr;
 	QComboBox *m_transport = nullptr;
 
 	QLabel *m_errorBanner = nullptr;

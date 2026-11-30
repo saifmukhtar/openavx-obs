@@ -41,6 +41,7 @@ struct openavx_output_config {
 
 	int color_format;      /* oavx_color_format_e */
 	int audio_compression; /* oavx_audio_compression_mode_e */
+	int audio_track;       /* 1..MAX_AUDIO_MIXES (OBS audio mixer track) */
 	int transport;         /* oavx_transport_e */
 };
 

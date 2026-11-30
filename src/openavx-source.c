@@ -15,7 +15,6 @@ the Free Software Foundation; either version 2 of the License, or
 #include <media-io/video-io.h>
 #include <media-io/audio-io.h>
 #include <openavx.h>
-#include <avx_hdr.h>
 #include <util/platform.h>
 #include <util/bmem.h>
 #include <util/threading.h>
@@ -750,12 +749,11 @@ static void emit_video_frame_to_obs(struct openavx_source *src, const oavx_video
 	enum video_range_type rng = is_yuv ? VIDEO_RANGE_PARTIAL : VIDEO_RANGE_FULL;
 	uint8_t trc = is_yuv ? VIDEO_TRC_DEFAULT : VIDEO_TRC_SRGB;
 
-	avx_color_info_t hdr_info;
-	if (is_yuv && vf->metadata && avx_hdr_frame_get_color_info(vf, &hdr_info)) {
-		if (hdr_info.transfer == AVX_COLOR_TRANSFER_BT2100_PQ) {
+	if (is_yuv) {
+		if (vf->color_transfer == OAVX_COLOR_TRANSFER_BT2100_PQ) {
 			cs = VIDEO_CS_2100_PQ;
 			trc = VIDEO_TRC_PQ;
-		} else if (hdr_info.transfer == AVX_COLOR_TRANSFER_BT2100_HLG) {
+		} else if (vf->color_transfer == OAVX_COLOR_TRANSFER_BT2100_HLG) {
 			cs = VIDEO_CS_2100_HLG;
 			trc = VIDEO_TRC_HLG;
 		}
