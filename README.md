@@ -48,7 +48,7 @@ OBS Studio plugin integrating the [OpenAVX](https://github.com/saifmukhtar/opena
 * `openavx` (`libopenavx`), resolved by [`CMakeLists.txt`](CMakeLists.txt) in this order:
   1. Pre-installed CMake package (`find_package(openavx CONFIG QUIET)`, e.g., via `-DCMAKE_PREFIX_PATH=...`).
   2. Local core checkout at `OPENAVX_DIR` (defaults to `../openavx`, built via `add_subdirectory`).
-  3. Automatic Git `FetchContent` from `https://github.com/saifmukhtar/openavx.git` when `OPENAVX_FETCH_GIT=ON` (default `ON`, `OPENAVX_GIT_TAG=v0.3.0`).
+  3. Automatic Git `FetchContent` from `https://github.com/saifmukhtar/openavx.git` when `OPENAVX_FETCH_GIT=ON` (default `ON`, `OPENAVX_GIT_TAG=main`).
 
 ### Linux Build & Local Plugin Install Example
 

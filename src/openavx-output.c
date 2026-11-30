@@ -15,7 +15,6 @@ the Free Software Foundation; either version 2 of the License, or
 #include <media-io/video-io.h>
 #include <media-io/audio-io.h>
 #include <openavx.h>
-#include <avx_hdr.h>
 #include <util/platform.h>
 #include <util/bmem.h>
 #include <util/threading.h>
@@ -56,6 +55,7 @@ the Free Software Foundation; either version 2 of the License, or
 #define TEXT_TRANSPORT_TCP       obs_module_text("OpenAVX.Output.Transport.TCP")
 #define TEXT_TRANSPORT_RUDP      obs_module_text("OpenAVX.Output.Transport.RUDP")
 #define TEXT_TRANSPORT_UDP       obs_module_text("OpenAVX.Output.Transport.UDP")
+#define TEXT_AUDIO_TRACK         obs_module_text("OpenAVX.Output.AudioTrack")
 #define TEXT_BIND_IP             obs_module_text("OpenAVX.Output.BindIP")
 #define TEXT_FAILOVER_TARGET     obs_module_text("OpenAVX.Output.FailoverTarget")
 
@@ -89,6 +89,7 @@ struct openavx_output {
 	uint32_t keyframe_interval;
 	int color_format;
 	int audio_compression;
+	int audio_track;
 	int transport;
 	bool web_preview_enabled;
 	uint16_t web_preview_port;
@@ -107,6 +108,9 @@ struct openavx_output {
 	bool active_speedhq;
 	bool active_speedhq_alpha;
 	bool is_hdr;
+	uint8_t color_transfer;
+	uint8_t color_matrix;
+	uint8_t color_primaries;
 	char hdr_metadata_xml[256];
 	size_t hdr_metadata_len;
 
@@ -438,28 +442,22 @@ static void populate_hdr_metadata(struct openavx_output *out, const struct video
 {
 	out->hdr_metadata_xml[0] = '\0';
 	out->hdr_metadata_len = 0;
+	out->color_transfer = 0;
+	out->color_matrix = 0;
+	out->color_primaries = 0;
 
 	if (!out->is_hdr)
 		return;
 
-	avx_color_info_t cinfo;
-	memset(&cinfo, 0, sizeof(cinfo));
 	if (voi->colorspace == VIDEO_CS_2100_PQ) {
-		cinfo.transfer = AVX_COLOR_TRANSFER_BT2100_PQ;
-		cinfo.matrix = AVX_COLOR_MATRIX_BT2020;
-		cinfo.primaries = AVX_COLOR_PRIMARIES_BT2020;
+		out->color_transfer = OAVX_COLOR_TRANSFER_BT2100_PQ;
+		out->color_matrix = OAVX_COLOR_MATRIX_BT2020;
+		out->color_primaries = OAVX_COLOR_PRIMARIES_BT2020;
 	} else if (voi->colorspace == VIDEO_CS_2100_HLG) {
-		cinfo.transfer = AVX_COLOR_TRANSFER_BT2100_HLG;
-		cinfo.matrix = AVX_COLOR_MATRIX_BT2020;
-		cinfo.primaries = AVX_COLOR_PRIMARIES_BT2020;
-	} else {
-		cinfo.transfer = AVX_COLOR_TRANSFER_SDR;
-		cinfo.matrix = AVX_COLOR_MATRIX_BT709;
-		cinfo.primaries = AVX_COLOR_PRIMARIES_BT709;
+		out->color_transfer = OAVX_COLOR_TRANSFER_BT2100_HLG;
+		out->color_matrix = OAVX_COLOR_MATRIX_BT2020;
+		out->color_primaries = OAVX_COLOR_PRIMARIES_BT2020;
 	}
-
-	if (avx_hdr_format_color_info(&cinfo, out->hdr_metadata_xml, sizeof(out->hdr_metadata_xml)))
-		out->hdr_metadata_len = strlen(out->hdr_metadata_xml);
 }
 
 static const char *openavx_output_get_name(void *type_data)
@@ -522,6 +520,9 @@ static void openavx_output_update(void *data, obs_data_t *settings)
 	int new_gop = (int)obs_data_get_int(settings, "keyframe_interval");
 	int new_cf = (int)obs_data_get_int(settings, "color_format");
 	int new_ac = (int)sanitize_audio_compression((int)obs_data_get_int(settings, "audio_compression"));
+	int new_track = (int)obs_data_get_int(settings, "audio_track");
+	if (new_track < 1 || new_track > MAX_AUDIO_MIXES)
+		new_track = 1;
 	int new_tr = (int)sanitize_transport((int)obs_data_get_int(settings, "transport"));
 	bool new_web = obs_data_get_bool(settings, "web_preview_enabled");
 	int new_web_port = (int)obs_data_get_int(settings, "web_preview_port");
@@ -562,6 +563,7 @@ static void openavx_output_update(void *data, obs_data_t *settings)
 	out->keyframe_interval = (uint32_t)new_gop;
 	out->color_format = new_cf;
 	out->audio_compression = new_ac;
+	out->audio_track = new_track;
 	out->transport = new_tr;
 	out->web_preview_enabled = new_web;
 	out->web_preview_port = (uint16_t)new_web_port;
@@ -609,6 +611,7 @@ static void *openavx_output_create(obs_data_t *settings, obs_output_t *output)
 	out->bitrate_kbps = 6000;
 	out->keyframe_interval = 60;
 	out->color_format = OAVX_COLOR_FORMAT_BEST;
+	out->audio_track = 1;
 	openavx_output_update(out, settings);
 	return out;
 }
@@ -647,6 +650,7 @@ static bool openavx_output_start(void *data)
 	int speedhq_q = clamp_speedhq_quality(out->speedhq_quality);
 	int color_fmt = out->color_format;
 	oavx_audio_compression_mode_e audio_comp = sanitize_audio_compression(out->audio_compression);
+	int audio_track = (out->audio_track >= 1 && out->audio_track <= MAX_AUDIO_MIXES) ? out->audio_track : 1;
 	oavx_transport_e transport = sanitize_transport(out->transport);
 
 	enum video_format wire_fmt = VIDEO_FORMAT_NONE;
@@ -810,8 +814,10 @@ static bool openavx_output_start(void *data)
 
 	if (need_video_conv || obs_output_get_video_conversion(out->output) != NULL)
 		obs_output_set_video_conversion(out->output, &vsi);
-	if (audio)
+	if (audio) {
 		obs_output_set_audio_conversion(out->output, &aci);
+		obs_output_set_mixer(out->output, (size_t)(audio_track - 1));
+	}
 
 	if (!obs_output_begin_data_capture(out->output, 0)) {
 		os_atomic_store_bool(&out->active, false);
@@ -989,9 +995,10 @@ static void openavx_output_raw_video(void *data, struct video_data *frame)
 	vf.aspect_ratio.den = out->height ? out->height : 1;
 	vf.pts_ns = (int64_t)frame->timestamp;
 
-	if (out->is_hdr && out->hdr_metadata_len > 0 && (out->video_frames_sent % 30) == 0) {
-		vf.metadata = out->hdr_metadata_xml;
-		vf.metadata_len = out->hdr_metadata_len;
+	if (out->is_hdr) {
+		vf.color_transfer = out->color_transfer;
+		vf.color_matrix = out->color_matrix;
+		vf.color_primaries = out->color_primaries;
 	}
 
 	if (out->active_speedhq) {
@@ -1124,6 +1131,7 @@ static void openavx_output_get_defaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, "keyframe_interval", 60);
 	obs_data_set_default_int(settings, "color_format", OAVX_COLOR_FORMAT_BEST);
 	obs_data_set_default_int(settings, "audio_compression", OAVX_AUDIO_COMPRESSION_OFF);
+	obs_data_set_default_int(settings, "audio_track", 1);
 	obs_data_set_default_int(settings, "transport", OAVX_TRANSPORT_TCP);
 	obs_data_set_default_bool(settings, "web_preview_enabled", false);
 	obs_data_set_default_int(settings, "web_preview_port", 8080);
@@ -1178,6 +1186,16 @@ static obs_properties_t *openavx_output_get_properties(void *data)
 	obs_property_list_add_int(p_ac, TEXT_AC_OFF, OAVX_AUDIO_COMPRESSION_OFF);
 	obs_property_list_add_int(p_ac, TEXT_AC_ADAPTIVE, OAVX_AUDIO_COMPRESSION_ADAPTIVE);
 	obs_property_list_add_int(p_ac, TEXT_AC_MANUAL, OAVX_AUDIO_COMPRESSION_MANUAL);
+
+	if (!out || !out->output || (obs_output_get_flags(out->output) & OBS_OUTPUT_AUDIO) != 0) {
+		obs_property_t *p_at = obs_properties_add_list(props, "audio_track", TEXT_AUDIO_TRACK,
+							       OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+		for (int t = 1; t <= MAX_AUDIO_MIXES; ++t) {
+			char label[32];
+			snprintf(label, sizeof(label), "Track %d", t);
+			obs_property_list_add_int(p_at, label, t);
+		}
+	}
 
 	obs_property_t *p_tr =
 		obs_properties_add_list(props, "transport", TEXT_TRANSPORT, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);

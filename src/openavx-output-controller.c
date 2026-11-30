@@ -200,6 +200,7 @@ void openavx_output_config_set_defaults(struct openavx_output_config *cfg)
 	cfg->rtsp_port = 8554;
 	cfg->color_format = OAVX_COLOR_FORMAT_BEST;
 	cfg->audio_compression = OAVX_AUDIO_COMPRESSION_OFF;
+	cfg->audio_track = 1;
 	cfg->transport = OAVX_TRANSPORT_TCP;
 }
 
@@ -231,6 +232,8 @@ static void sanitize_config(struct openavx_output_config *cfg)
 	copy_str_bounded(cfg->failover_target, sizeof(cfg->failover_target), trimmed);
 	cfg->color_format = sanitize_color_format(cfg->color_format);
 	cfg->audio_compression = sanitize_audio_compression(cfg->audio_compression);
+	if (cfg->audio_track < 1 || cfg->audio_track > MAX_AUDIO_MIXES)
+		cfg->audio_track = 1;
 	cfg->transport = sanitize_transport(cfg->transport);
 	if (cfg->web_preview_port < 1024 || cfg->web_preview_port > 65535)
 		cfg->web_preview_port = 8080;
@@ -260,6 +263,7 @@ static void ensure_user_config_defaults(config_t *conf)
 	config_set_default_string(conf, OPENAVX_CONFIG_SECTION, "FailoverTarget", "");
 	config_set_default_int(conf, OPENAVX_CONFIG_SECTION, "ColorFormat", OAVX_COLOR_FORMAT_BEST);
 	config_set_default_int(conf, OPENAVX_CONFIG_SECTION, "AudioCompression", OAVX_AUDIO_COMPRESSION_OFF);
+	config_set_default_int(conf, OPENAVX_CONFIG_SECTION, "AudioTrack", 1);
 	config_set_default_int(conf, OPENAVX_CONFIG_SECTION, "Transport", OAVX_TRANSPORT_TCP);
 	config_set_default_bool(conf, OPENAVX_CONFIG_SECTION, "WebPreviewEnabled", false);
 	config_set_default_int(conf, OPENAVX_CONFIG_SECTION, "WebPreviewPort", 8080);
@@ -300,6 +304,7 @@ static void load_config_from_disk(struct openavx_output_config *cfg)
 			 config_get_string(conf, OPENAVX_CONFIG_SECTION, "FailoverTarget"));
 	cfg->color_format = (int)config_get_int(conf, OPENAVX_CONFIG_SECTION, "ColorFormat");
 	cfg->audio_compression = (int)config_get_int(conf, OPENAVX_CONFIG_SECTION, "AudioCompression");
+	cfg->audio_track = (int)config_get_int(conf, OPENAVX_CONFIG_SECTION, "AudioTrack");
 	cfg->transport = (int)config_get_int(conf, OPENAVX_CONFIG_SECTION, "Transport");
 	cfg->web_preview_enabled = config_get_bool(conf, OPENAVX_CONFIG_SECTION, "WebPreviewEnabled");
 	cfg->web_preview_port = (int)config_get_int(conf, OPENAVX_CONFIG_SECTION, "WebPreviewPort");
@@ -335,6 +340,7 @@ static void save_config_to_disk(const struct openavx_output_config *cfg)
 	config_set_string(conf, OPENAVX_CONFIG_SECTION, "FailoverTarget", cfg->failover_target);
 	config_set_int(conf, OPENAVX_CONFIG_SECTION, "ColorFormat", cfg->color_format);
 	config_set_int(conf, OPENAVX_CONFIG_SECTION, "AudioCompression", cfg->audio_compression);
+	config_set_int(conf, OPENAVX_CONFIG_SECTION, "AudioTrack", cfg->audio_track);
 	config_set_int(conf, OPENAVX_CONFIG_SECTION, "Transport", cfg->transport);
 	config_set_bool(conf, OPENAVX_CONFIG_SECTION, "WebPreviewEnabled", cfg->web_preview_enabled);
 	config_set_int(conf, OPENAVX_CONFIG_SECTION, "WebPreviewPort", cfg->web_preview_port);
@@ -360,6 +366,7 @@ static obs_data_t *build_output_settings(const struct openavx_output_config *cfg
 	obs_data_set_string(s, "failover_target", cfg->failover_target);
 	obs_data_set_int(s, "color_format", cfg->color_format);
 	obs_data_set_int(s, "audio_compression", cfg->audio_compression);
+	obs_data_set_int(s, "audio_track", cfg->audio_track);
 	obs_data_set_int(s, "transport", cfg->transport);
 	obs_data_set_bool(s, "web_preview_enabled", !is_preview && cfg->web_preview_enabled);
 	obs_data_set_int(s, "web_preview_port", cfg->web_preview_port);
@@ -445,7 +452,8 @@ static bool shared_encoding_changed(const struct openavx_output_config *a, const
 	       a->bitrate_kbps != b->bitrate_kbps || a->keyframe_interval != b->keyframe_interval ||
 	       strcmp(a->passphrase, b->passphrase) != 0 || strcmp(a->bind_ip, b->bind_ip) != 0 ||
 	       strcmp(a->failover_target, b->failover_target) != 0 || a->color_format != b->color_format ||
-	       a->audio_compression != b->audio_compression || a->transport != b->transport;
+	       a->audio_compression != b->audio_compression || a->audio_track != b->audio_track ||
+	       a->transport != b->transport;
 }
 
 static bool main_needs_restart(const struct openavx_output_config *prev, const struct openavx_output_config *next,
@@ -509,6 +517,10 @@ static bool start_main_output(const struct openavx_output_config *cfg)
 	}
 
 	obs_output_set_media(out, video, audio);
+	if (audio) {
+		int track = (cfg->audio_track >= 1 && cfg->audio_track <= MAX_AUDIO_MIXES) ? cfg->audio_track : 1;
+		obs_output_set_mixer(out, (size_t)(track - 1));
+	}
 	if (!obs_output_start(out)) {
 		const char *err = obs_output_get_last_error(out);
 		pthread_mutex_lock(&g_ctrl.lock);
@@ -580,6 +592,10 @@ static bool start_preview_output(const struct openavx_output_config *cfg)
 	}
 
 	obs_output_set_media(out, video, audio);
+	if (audio) {
+		int track = (cfg->audio_track >= 1 && cfg->audio_track <= MAX_AUDIO_MIXES) ? cfg->audio_track : 1;
+		obs_output_set_mixer(out, (size_t)(track - 1));
+	}
 	if (!obs_output_start(out)) {
 		const char *err = obs_output_get_last_error(out);
 		pthread_mutex_lock(&g_ctrl.lock);
