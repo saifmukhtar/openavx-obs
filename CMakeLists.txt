@@ -92,7 +92,10 @@ if(NOT TARGET openavx::openavx)
   endif()
   set(CMAKE_COMPILE_WARNING_AS_ERROR "${_openavx_saved_werror}")
   if(TARGET openavx_core)
-    target_compile_options(openavx_core PRIVATE $<$<C_COMPILER_ID:MSVC>:/WX-> $<$<NOT:$<C_COMPILER_ID:MSVC>>:-Wno-error>)
+    target_compile_options(
+      openavx_core
+      PRIVATE $<$<C_COMPILER_ID:MSVC>:/WX-> $<$<NOT:$<C_COMPILER_ID:MSVC>>:-Wno-error>
+    )
   endif()
   if(APPLE AND TARGET openavx)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/openavx_xcode_stub.c" "/* Xcode stub */\n")
