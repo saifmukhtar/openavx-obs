@@ -1532,8 +1532,8 @@ static bool send_cloud_tally_http(const char *url, const char *room, const char 
 			       "%s",
 			       path, host, port, strlen(body), body);
 
-	ssize_t sent = send(fd, req, (size_t)req_len, 0);
-	if (sent != (ssize_t)req_len) {
+	int sent = (int)send(fd, req, (int)req_len, 0);
+	if (sent != req_len) {
 #if defined(_WIN32)
 		closesocket(fd);
 #else
@@ -1543,7 +1543,7 @@ static bool send_cloud_tally_http(const char *url, const char *room, const char 
 	}
 
 	char resp[512] = {0};
-	ssize_t n = recv(fd, resp, sizeof(resp) - 1, 0);
+	int n = (int)recv(fd, resp, (int)(sizeof(resp) - 1), 0);
 #if defined(_WIN32)
 	closesocket(fd);
 #else
@@ -2048,7 +2048,7 @@ static obs_properties_t *openavx_source_get_properties(void *data)
 	obs_property_t *p_src = obs_properties_add_list(gen_props, "source_name", TEXT_STREAM_NAME,
 							OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
 
-	obs_properties_add_button(gen_props, "refresh_streams", TEXT_REFRESH_STREAMS, on_refresh_clicked);
+	obs_properties_add_button2(gen_props, "refresh_streams", TEXT_REFRESH_STREAMS, on_refresh_clicked, NULL);
 	obs_properties_add_text(gen_props, "passphrase", TEXT_PASSPHRASE, OBS_TEXT_PASSWORD);
 
 	char stat_buf[300] = {0};
@@ -2178,10 +2178,10 @@ static obs_properties_t *openavx_source_get_properties(void *data)
 	obs_properties_add_float_slider(ptz_props, "ptz_tilt", TEXT_PTZ_TILT, -1.0, 1.0, 0.05);
 	obs_properties_add_float_slider(ptz_props, "ptz_zoom", TEXT_PTZ_ZOOM, 0.0, 1.0, 0.05);
 	obs_properties_add_float_slider(ptz_props, "ptz_focus", TEXT_PTZ_FOCUS, 0.0, 1.0, 0.05);
-	obs_properties_add_button(ptz_props, "ptz_send", TEXT_PTZ_SEND, on_ptz_send_clicked);
+	obs_properties_add_button2(ptz_props, "ptz_send", TEXT_PTZ_SEND, on_ptz_send_clicked, NULL);
 	obs_properties_add_text(ptz_props, "record_filename", TEXT_RECORD_FILENAME, OBS_TEXT_DEFAULT);
-	obs_properties_add_button(ptz_props, "record_start", TEXT_RECORD_START, on_record_start_clicked);
-	obs_properties_add_button(ptz_props, "record_stop", TEXT_RECORD_STOP, on_record_stop_clicked);
+	obs_properties_add_button2(ptz_props, "record_start", TEXT_RECORD_START, on_record_start_clicked, NULL);
+	obs_properties_add_button2(ptz_props, "record_stop", TEXT_RECORD_STOP, on_record_stop_clicked, NULL);
 	obs_properties_add_group(props, "grp_ptz_rec", TEXT_GROUP_PTZ_REC, OBS_GROUP_NORMAL, ptz_props);
 
 	/* === Group 5: Cloud Tally (Checkable) === */
