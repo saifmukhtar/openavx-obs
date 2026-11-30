@@ -25,10 +25,7 @@ if(ENABLE_FRONTEND_API)
   find_package(obs-frontend-api REQUIRED)
   target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::obs-frontend-api)
   target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ENABLE_FRONTEND_API)
-  target_sources(
-    ${CMAKE_PROJECT_NAME}
-    PRIVATE src/openavx-output-controller.c src/openavx-output-controller.h
-  )
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/openavx-output-controller.c src/openavx-output-controller.h)
 endif()
 
 if(ENABLE_QT)
@@ -44,10 +41,7 @@ if(ENABLE_QT)
     PROPERTIES AUTOMOC ON AUTOUIC ON AUTORCC ON
   )
   if(ENABLE_FRONTEND_API)
-    target_sources(
-      ${CMAKE_PROJECT_NAME}
-      PRIVATE src/openavx-output-dialog.cpp src/openavx-output-dialog.hpp
-    )
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/openavx-output-dialog.cpp src/openavx-output-dialog.hpp)
   endif()
 endif()
 
