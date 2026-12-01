@@ -71,9 +71,12 @@ struct openavx_filter {
 	oavx_stream_t *stream;
 	pthread_mutex_t lock;
 
-	/* Configuration */
-	bool active;
-	bool mute_audio;
+	/* Configuration (active/mute_audio/active_vc accessed locklessly on hot paths) */
+	volatile bool active;
+	volatile bool mute_audio;
+	volatile bool stream_stopping;
+	volatile long stream_users;
+	volatile long active_vc;
 	bool is_audio_only;
 	char *stream_name;
 	char *groups;
@@ -87,25 +90,27 @@ struct openavx_filter {
 	int audio_compression;
 	int transport;
 
-	/* Offscreen graphics rendering and double-buffered DMA staging */
+	/* Offscreen graphics rendering and double-buffered DMA staging (render-thread only) */
 	uint32_t cx;
 	uint32_t cy;
+	volatile long active_cx;
+	volatile long active_cy;
 	gs_texrender_t *texrender;
 	gs_stagesurf_t *stagesurf[2];
 	bool staged[2];
 	int stage_idx;
 
-	/* Reusable conversion buffers for SpeedHQ UYVA encoding */
+	/* Reusable conversion buffers for SpeedHQ UYVA encoding (render-thread only) */
 	uint8_t *uyvy_buf;
 	size_t uyvy_cap;
 	uint8_t *alpha_buf;
 	size_t alpha_cap;
 
 	/* Telemetry & Counters */
-	uint64_t video_frames_sent;
-	uint64_t audio_frames_sent;
+	volatile long video_frames_sent;
+	volatile long audio_frames_sent;
 	uint64_t last_wire_bytes;
-	long local_dropped_frames;
+	volatile long local_dropped_frames;
 	uint32_t tally_flags;
 	float current_bitrate_mbps;
 	float current_rtt_ms;
@@ -113,8 +118,8 @@ struct openavx_filter {
 
 	/* Audio capture callback state */
 	bool audio_callback_registered;
-	uint32_t sample_rate;
-	size_t channels;
+	volatile long sample_rate;
+	volatile long channels;
 };
 
 static inline uint8_t clamp_u8(int v)
@@ -244,6 +249,30 @@ static void convert_rgba_to_uyva(const uint8_t *src, uint32_t src_stride, uint32
 	}
 }
 
+static inline oavx_stream_t *acquire_stream_ref(struct openavx_filter *filter)
+{
+	if (!filter || !os_atomic_load_bool(&filter->active) || os_atomic_load_bool(&filter->stream_stopping))
+		return NULL;
+
+	os_atomic_inc_long(&filter->stream_users);
+	if (!os_atomic_load_bool(&filter->active) || os_atomic_load_bool(&filter->stream_stopping)) {
+		os_atomic_dec_long(&filter->stream_users);
+		return NULL;
+	}
+
+	oavx_stream_t *stream = filter->stream;
+	if (!stream) {
+		os_atomic_dec_long(&filter->stream_users);
+		return NULL;
+	}
+	return stream;
+}
+
+static inline void release_stream_ref(struct openavx_filter *filter)
+{
+	os_atomic_dec_long(&filter->stream_users);
+}
+
 static void on_filter_audio_capture(void *param, obs_source_t *source, const struct audio_data *audio_data, bool muted)
 {
 	UNUSED_PARAMETER(source);
@@ -251,14 +280,14 @@ static void on_filter_audio_capture(void *param, obs_source_t *source, const str
 	if (!filter || !audio_data || !audio_data->data[0] || audio_data->frames == 0)
 		return;
 
-	pthread_mutex_lock(&filter->lock);
-	if (!filter->active || !filter->stream) {
-		pthread_mutex_unlock(&filter->lock);
+	oavx_stream_t *stream = acquire_stream_ref(filter);
+	if (!stream)
 		return;
-	}
 
-	size_t ch = filter->channels ? filter->channels : 2;
-	uint32_t rate = filter->sample_rate ? filter->sample_rate : 48000;
+	long ch_l = os_atomic_load_long(&filter->channels);
+	long rate_l = os_atomic_load_long(&filter->sample_rate);
+	size_t ch = (ch_l > 0) ? (size_t)ch_l : 2;
+	uint32_t rate = (rate_l > 0) ? (uint32_t)rate_l : 48000;
 
 	oavx_audio_frame_t af;
 	memset(&af, 0, sizeof(af));
@@ -269,7 +298,7 @@ static void on_filter_audio_capture(void *param, obs_source_t *source, const str
 	af.stride_bytes = (size_t)audio_data->frames * sizeof(float);
 	af.pts_ns = (int64_t)audio_data->timestamp;
 
-	if (muted || filter->mute_audio) {
+	if (muted || os_atomic_load_bool(&filter->mute_audio)) {
 		/* When muted, send silence planes to keep receiver audio clock sync locked */
 		af.planes[0] = NULL;
 	} else {
@@ -278,22 +307,30 @@ static void on_filter_audio_capture(void *param, obs_source_t *source, const str
 		}
 	}
 
-	if (oavx_stream_send_audio(filter->stream, &af) == OAVX_SUCCESS)
-		filter->audio_frames_sent++;
+	if (oavx_stream_send_audio(stream, &af) == OAVX_SUCCESS)
+		os_atomic_inc_long(&filter->audio_frames_sent);
 
-	pthread_mutex_unlock(&filter->lock);
+	release_stream_ref(filter);
 }
 
 static void openavx_filter_stop_stream_locked(struct openavx_filter *filter)
 {
-	if (!filter->stream)
+	os_atomic_store_bool(&filter->stream_stopping, true);
+	while (os_atomic_load_long(&filter->stream_users) > 0)
+		os_sleep_ms(1);
+
+	oavx_stream_t *stream = filter->stream;
+	filter->stream = NULL;
+	os_atomic_store_bool(&filter->stream_stopping, false);
+
+	if (!stream)
 		return;
 
-	oavx_stream_close(filter->stream);
-	filter->stream = NULL;
+	oavx_stream_close(stream);
 
-	obs_log(LOG_INFO, "[filter] stopped stream (video=%" PRIu64 ", audio=%" PRIu64 ", wire_bytes=%" PRIu64 ")",
-		filter->video_frames_sent, filter->audio_frames_sent, filter->last_wire_bytes);
+	obs_log(LOG_INFO, "[filter] stopped stream (video=%ld, audio=%ld, wire_bytes=%" PRIu64 ")",
+		os_atomic_load_long(&filter->video_frames_sent), os_atomic_load_long(&filter->audio_frames_sent),
+		filter->last_wire_bytes);
 }
 
 static bool openavx_filter_start_stream_locked(struct openavx_filter *filter)
@@ -409,10 +446,11 @@ static bool openavx_filter_start_stream_locked(struct openavx_filter *filter)
 	return true;
 }
 
-static void dispatch_mapped_video_frame(struct openavx_filter *filter, const uint8_t *data, uint32_t linesize,
-					uint32_t width, uint32_t height, uint32_t fps_num, uint32_t fps_den)
+static void dispatch_mapped_video_frame(struct openavx_filter *filter, oavx_stream_t *stream, int video_comp,
+					const uint8_t *data, uint32_t linesize, uint32_t width, uint32_t height,
+					uint32_t fps_num, uint32_t fps_den)
 {
-	if (!filter || !filter->stream || !data || width == 0 || height == 0)
+	if (!filter || !stream || !data || width == 0 || height == 0)
 		return;
 
 	oavx_video_frame_t vf;
@@ -426,13 +464,13 @@ static void dispatch_mapped_video_frame(struct openavx_filter *filter, const uin
 	vf.aspect_ratio.den = height ? height : 1;
 	vf.pts_ns = (int64_t)os_gettime_ns();
 
-	if (filter->video_compression == OPENAVX_VC_SPEEDHQ) {
+	if (video_comp == OPENAVX_VC_SPEEDHQ) {
 		size_t uyvy_row_bytes = (size_t)width * 2;
 		size_t uyvy_total = uyvy_row_bytes * height;
 		size_t alpha_total = (size_t)width * height;
 
 		if (!ensure_filter_staging_buffers(filter, uyvy_total, alpha_total)) {
-			filter->local_dropped_frames++;
+			os_atomic_inc_long(&filter->local_dropped_frames);
 			return;
 		}
 
@@ -449,10 +487,10 @@ static void dispatch_mapped_video_frame(struct openavx_filter *filter, const uin
 		vf.strides[0] = (size_t)linesize;
 	}
 
-	if (oavx_stream_send_video(filter->stream, &vf) == OAVX_SUCCESS)
-		filter->video_frames_sent++;
+	if (oavx_stream_send_video(stream, &vf) == OAVX_SUCCESS)
+		os_atomic_inc_long(&filter->video_frames_sent);
 	else
-		filter->local_dropped_frames++;
+		os_atomic_inc_long(&filter->local_dropped_frames);
 }
 
 static const char *openavx_filter_get_name(void *type_data)
@@ -474,7 +512,7 @@ static void openavx_filter_destroy(void *data)
 		return;
 
 	pthread_mutex_lock(&filter->lock);
-	filter->active = false;
+	os_atomic_store_bool(&filter->active, false);
 	openavx_filter_stop_stream_locked(filter);
 
 	if (filter->audio_callback_registered && filter->target_source) {
@@ -569,8 +607,9 @@ static void openavx_filter_update(void *data, obs_data_t *settings)
 	filter->keyframe_interval = (uint32_t)new_gop;
 	filter->audio_compression = new_ac;
 	filter->transport = new_tr;
-	filter->mute_audio = new_mute;
-	filter->active = new_active;
+	os_atomic_store_long(&filter->active_vc, new_vc);
+	os_atomic_store_bool(&filter->mute_audio, new_mute);
+	os_atomic_store_bool(&filter->active, new_active);
 
 	if (!new_active) {
 		openavx_filter_stop_stream_locked(filter);
@@ -620,17 +659,17 @@ static void *openavx_filter_create_internal(obs_data_t *settings, obs_source_t *
 	filter->speedhq_quality = 96;
 	filter->bitrate_kbps = 6000;
 	filter->keyframe_interval = 60;
-	filter->sample_rate = 48000;
-	filter->channels = 2;
+	os_atomic_store_long(&filter->sample_rate, 48000);
+	os_atomic_store_long(&filter->channels, 2);
 
 	audio_t *obs_audio = obs_get_audio();
 	if (obs_audio) {
 		uint32_t sr = audio_output_get_sample_rate(obs_audio);
 		size_t ch = audio_output_get_channels(obs_audio);
 		if (sr > 0)
-			filter->sample_rate = sr;
+			os_atomic_store_long(&filter->sample_rate, (long)sr);
 		if (ch > 0 && ch <= 8)
-			filter->channels = ch;
+			os_atomic_store_long(&filter->channels, (long)ch);
 	}
 
 	openavx_filter_update(filter, settings);
@@ -866,7 +905,7 @@ static void openavx_filter_add(void *data, obs_source_t *source)
 	}
 
 	/* Re-evaluate stream name with target name now that parent source is attached */
-	if (filter->active)
+	if (os_atomic_load_bool(&filter->active))
 		openavx_filter_start_stream_locked(filter);
 	pthread_mutex_unlock(&filter->lock);
 }
@@ -899,12 +938,18 @@ static void openavx_filter_video_render(void *data, gs_effect_t *effect)
 	/* Always tell OBS to skip filter for direct drawing so parent source appearance is unmodified */
 	obs_source_skip_video_filter(filter->source);
 
-	if (filter->is_audio_only || !filter->active || !filter->stream)
+	if (filter->is_audio_only)
+		return;
+
+	oavx_stream_t *stream = acquire_stream_ref(filter);
+	if (!stream)
 		return;
 
 	obs_source_t *target = obs_filter_get_target(filter->source);
-	if (!target)
+	if (!target) {
+		release_stream_ref(filter);
 		return;
+	}
 
 	uint32_t width = obs_source_get_base_width(target);
 	uint32_t height = obs_source_get_base_height(target);
@@ -912,11 +957,15 @@ static void openavx_filter_video_render(void *data, gs_effect_t *effect)
 		width = obs_source_get_width(target);
 		height = obs_source_get_height(target);
 	}
-	if (width == 0 || height == 0)
+	if (width == 0 || height == 0) {
+		release_stream_ref(filter);
 		return;
+	}
+
+	int video_comp = (int)os_atomic_load_long(&filter->active_vc);
 
 	/* SpeedHQ requires width multiple of 16 for DCT macroblocks; others require even width */
-	if (filter->video_compression == OPENAVX_VC_SPEEDHQ)
+	if (video_comp == OPENAVX_VC_SPEEDHQ)
 		width = (width + 15) & ~15U;
 	else
 		width = (width + 1) & ~1U;
@@ -934,13 +983,7 @@ static void openavx_filter_video_render(void *data, gs_effect_t *effect)
 		}
 	}
 
-	pthread_mutex_lock(&filter->lock);
-	if (!filter->active || !filter->stream) {
-		pthread_mutex_unlock(&filter->lock);
-		return;
-	}
-
-	/* Resize or allocate offscreen render target and staging surfaces */
+	/* Resize or allocate offscreen render target and staging surfaces (render-thread only) */
 	if (!filter->texrender || filter->cx != width || filter->cy != height) {
 		if (filter->texrender) {
 			gs_texrender_destroy(filter->texrender);
@@ -958,11 +1001,13 @@ static void openavx_filter_video_render(void *data, gs_effect_t *effect)
 		filter->stagesurf[1] = gs_stagesurface_create(width, height, GS_RGBA);
 		filter->cx = width;
 		filter->cy = height;
+		os_atomic_store_long(&filter->active_cx, (long)width);
+		os_atomic_store_long(&filter->active_cy, (long)height);
 		filter->stage_idx = 0;
 	}
 
 	if (!filter->texrender || !filter->stagesurf[0] || !filter->stagesurf[1]) {
-		pthread_mutex_unlock(&filter->lock);
+		release_stream_ref(filter);
 		return;
 	}
 
@@ -991,8 +1036,8 @@ static void openavx_filter_video_render(void *data, gs_effect_t *effect)
 				uint8_t *mapped_ptr = NULL;
 				uint32_t mapped_linesize = 0;
 				if (gs_stagesurface_map(filter->stagesurf[prev_idx], &mapped_ptr, &mapped_linesize)) {
-					dispatch_mapped_video_frame(filter, mapped_ptr, mapped_linesize, width, height,
-								    fps_num, fps_den);
+					dispatch_mapped_video_frame(filter, stream, video_comp, mapped_ptr,
+								    mapped_linesize, width, height, fps_num, fps_den);
 					gs_stagesurface_unmap(filter->stagesurf[prev_idx]);
 				}
 			}
@@ -1000,7 +1045,7 @@ static void openavx_filter_video_render(void *data, gs_effect_t *effect)
 		}
 	}
 
-	pthread_mutex_unlock(&filter->lock);
+	release_stream_ref(filter);
 }
 
 static struct obs_audio_data *openavx_filter_audio(void *data, struct obs_audio_data *audio)
@@ -1013,14 +1058,14 @@ static struct obs_audio_data *openavx_filter_audio(void *data, struct obs_audio_
 	if (filter->audio_callback_registered)
 		return audio;
 
-	pthread_mutex_lock(&filter->lock);
-	if (!filter->active || !filter->stream) {
-		pthread_mutex_unlock(&filter->lock);
+	oavx_stream_t *stream = acquire_stream_ref(filter);
+	if (!stream)
 		return audio;
-	}
 
-	size_t ch = filter->channels ? filter->channels : 2;
-	uint32_t rate = filter->sample_rate ? filter->sample_rate : 48000;
+	long ch_l = os_atomic_load_long(&filter->channels);
+	long rate_l = os_atomic_load_long(&filter->sample_rate);
+	size_t ch = (ch_l > 0) ? (size_t)ch_l : 2;
+	uint32_t rate = (rate_l > 0) ? (uint32_t)rate_l : 48000;
 
 	oavx_audio_frame_t af;
 	memset(&af, 0, sizeof(af));
@@ -1031,7 +1076,7 @@ static struct obs_audio_data *openavx_filter_audio(void *data, struct obs_audio_
 	af.stride_bytes = (size_t)audio->frames * sizeof(float);
 	af.pts_ns = (int64_t)audio->timestamp;
 
-	if (filter->mute_audio) {
+	if (os_atomic_load_bool(&filter->mute_audio)) {
 		/* When muted, send silence planes to keep receiver audio clock sync locked */
 		af.planes[0] = NULL;
 	} else {
@@ -1040,10 +1085,10 @@ static struct obs_audio_data *openavx_filter_audio(void *data, struct obs_audio_
 		}
 	}
 
-	if (oavx_stream_send_audio(filter->stream, &af) == OAVX_SUCCESS)
-		filter->audio_frames_sent++;
+	if (oavx_stream_send_audio(stream, &af) == OAVX_SUCCESS)
+		os_atomic_inc_long(&filter->audio_frames_sent);
 
-	pthread_mutex_unlock(&filter->lock);
+	release_stream_ref(filter);
 	return audio;
 }
 
@@ -1054,56 +1099,63 @@ static void openavx_filter_video_tick(void *data, float seconds)
 	if (!filter)
 		return;
 
-	pthread_mutex_lock(&filter->lock);
-	if (!filter->active || !filter->stream) {
+	oavx_stream_t *stream = acquire_stream_ref(filter);
+	if (!stream) {
+		pthread_mutex_lock(&filter->lock);
 		snprintf(filter->status_text, sizeof(filter->status_text), "Stopped / Inactive");
 		pthread_mutex_unlock(&filter->lock);
 		return;
 	}
 
 	oavx_telemetry_t telem;
-	if (oavx_stream_get_telemetry(filter->stream, &telem)) {
+	bool has_telem = oavx_stream_get_telemetry(stream, &telem);
+
+	oavx_tally_t tally;
+	uint32_t tally_flags = oavx_stream_get_tally(stream, &tally, 0) ? tally.flags : 0;
+
+	int clients = oavx_stream_get_connection_count(stream, 0);
+	release_stream_ref(filter);
+
+	const char *tally_str = "";
+	if ((tally_flags & OAVX_TALLY_PROGRAM) != 0 && (tally_flags & OAVX_TALLY_RECORDING) != 0)
+		tally_str = " [PGM+REC]";
+	else if ((tally_flags & OAVX_TALLY_PROGRAM) != 0)
+		tally_str = " [PGM]";
+	else if ((tally_flags & OAVX_TALLY_PREVIEW) != 0 && (tally_flags & OAVX_TALLY_RECORDING) != 0)
+		tally_str = " [PVW+REC]";
+	else if ((tally_flags & OAVX_TALLY_PREVIEW) != 0)
+		tally_str = " [PVW]";
+	else if ((tally_flags & OAVX_TALLY_RECORDING) != 0)
+		tally_str = " [REC]";
+
+	pthread_mutex_lock(&filter->lock);
+	if (has_telem) {
 		filter->last_wire_bytes = telem.total_wire_bytes;
 		filter->current_bitrate_mbps = telem.bitrate_mbps;
 		filter->current_rtt_ms = telem.kernel_rtt_ms;
 	}
-
-	oavx_tally_t tally;
-	if (oavx_stream_get_tally(filter->stream, &tally, 0)) {
-		filter->tally_flags = tally.flags;
-	} else {
-		filter->tally_flags = 0;
-	}
-
-	const char *tally_str = "";
-	if ((filter->tally_flags & OAVX_TALLY_PROGRAM) != 0 && (filter->tally_flags & OAVX_TALLY_RECORDING) != 0)
-		tally_str = " [PGM+REC]";
-	else if ((filter->tally_flags & OAVX_TALLY_PROGRAM) != 0)
-		tally_str = " [PGM]";
-	else if ((filter->tally_flags & OAVX_TALLY_PREVIEW) != 0 && (filter->tally_flags & OAVX_TALLY_RECORDING) != 0)
-		tally_str = " [PVW+REC]";
-	else if ((filter->tally_flags & OAVX_TALLY_PREVIEW) != 0)
-		tally_str = " [PVW]";
-	else if ((filter->tally_flags & OAVX_TALLY_RECORDING) != 0)
-		tally_str = " [REC]";
-
-	int clients = oavx_stream_get_connection_count(filter->stream, 0);
+	filter->tally_flags = tally_flags;
 
 	if (filter->is_audio_only) {
+		long sr = os_atomic_load_long(&filter->sample_rate);
+		long ch = os_atomic_load_long(&filter->channels);
 		snprintf(filter->status_text, sizeof(filter->status_text),
-			 "Active | Audio %uHz/%zuch | %.2f Mbps | RTT: %.1fms | %d clients | %" PRIu64 " frames%s",
-			 filter->sample_rate, filter->channels, (double)filter->current_bitrate_mbps,
-			 (double)filter->current_rtt_ms, clients, filter->audio_frames_sent, tally_str);
+			 "Active | Audio %ldHz/%ldch | %.2f Mbps | RTT: %.1fms | %d clients | %ld frames%s", sr, ch,
+			 (double)filter->current_bitrate_mbps, (double)filter->current_rtt_ms, clients,
+			 os_atomic_load_long(&filter->audio_frames_sent), tally_str);
 	} else {
-		const char *c_str = (filter->video_compression == OPENAVX_VC_SPEEDHQ) ? "SpeedHQ"
-				    : (filter->video_compression == OPENAVX_VC_H264)  ? "H.264"
-				    : (filter->video_compression == OPENAVX_VC_HEVC)  ? "HEVC"
-				    : (filter->video_compression == OPENAVX_VC_AV1)   ? "AV1"
-										      : "Raw";
+		long cx = os_atomic_load_long(&filter->active_cx);
+		long cy = os_atomic_load_long(&filter->active_cy);
+		int vc = (int)os_atomic_load_long(&filter->active_vc);
+		const char *c_str = (vc == OPENAVX_VC_SPEEDHQ) ? "SpeedHQ"
+				    : (vc == OPENAVX_VC_H264)  ? "H.264"
+				    : (vc == OPENAVX_VC_HEVC)  ? "HEVC"
+				    : (vc == OPENAVX_VC_AV1)   ? "AV1"
+							       : "Raw";
 		snprintf(filter->status_text, sizeof(filter->status_text),
-			 "Active | %ux%u | %s | %.1f Mbps | RTT: %.1fms | %d clients | %" PRIu64 " frames%s",
-			 filter->cx, filter->cy, c_str, (double)filter->current_bitrate_mbps,
-			 (double)filter->current_rtt_ms, clients, filter->video_frames_sent, tally_str);
+			 "Active | %ldx%ld | %s | %.1f Mbps | RTT: %.1fms | %d clients | %ld frames%s", cx, cy, c_str,
+			 (double)filter->current_bitrate_mbps, (double)filter->current_rtt_ms, clients,
+			 os_atomic_load_long(&filter->video_frames_sent), tally_str);
 	}
 	pthread_mutex_unlock(&filter->lock);
 }
