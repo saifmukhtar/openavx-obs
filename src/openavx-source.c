@@ -39,6 +39,10 @@ the Free Software Foundation; either version 2 of the License, or
 #define TEXT_SOURCE_NAME        obs_module_text("OpenAVX.Source.Name")
 #define TEXT_STREAM_NAME        obs_module_text("OpenAVX.Source.StreamName")
 #define TEXT_REFRESH_STREAMS    obs_module_text("OpenAVX.Source.RefreshStreams")
+#define TEXT_PRESET_MODE        obs_module_text("OpenAVX.Source.PresetMode")
+#define TEXT_PRESET_LAN         obs_module_text("OpenAVX.Source.PresetMode.LAN")
+#define TEXT_PRESET_CLOUD       obs_module_text("OpenAVX.Source.PresetMode.Cloud")
+#define TEXT_PRESET_CUSTOM      obs_module_text("OpenAVX.Source.PresetMode.Custom")
 #define TEXT_PASSPHRASE         obs_module_text("OpenAVX.Source.Passphrase")
 #define TEXT_BANDWIDTH          obs_module_text("OpenAVX.Source.Bandwidth")
 #define TEXT_BW_HIGHEST         obs_module_text("OpenAVX.Source.Bandwidth.Highest")
@@ -122,6 +126,12 @@ enum openavx_buffer_mode {
 enum openavx_inactive_behavior {
 	OPENAVX_BEHAVIOR_KEEP_RUNNING = 0,
 	OPENAVX_BEHAVIOR_STOP_HIDDEN = 1,
+};
+
+enum openavx_source_preset {
+	OPENAVX_PRESET_LAN = 0,
+	OPENAVX_PRESET_CLOUD = 1,
+	OPENAVX_PRESET_CUSTOM = 2,
 };
 
 struct discovered_entry {
@@ -1934,11 +1944,12 @@ static void openavx_source_get_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, "source_name", "");
 	obs_data_set_default_string(settings, "passphrase", "");
+	obs_data_set_default_int(settings, "preset_mode", OPENAVX_PRESET_LAN);
 	obs_data_set_default_int(settings, "bandwidth", OAVX_BANDWIDTH_HIGHEST);
 	obs_data_set_default_int(settings, "color_format", OAVX_COLOR_FORMAT_UYVY_BGRA);
 	obs_data_set_default_int(settings, "color_range", OPENAVX_COLOR_RANGE_AUTO);
 	obs_data_set_default_int(settings, "color_space", OPENAVX_COLOR_SPACE_AUTO);
-	obs_data_set_default_int(settings, "buffer_mode", OPENAVX_BUFFER_LOW_LATENCY);
+	obs_data_set_default_int(settings, "buffer_mode", OPENAVX_BUFFER_FRAMESYNC);
 	obs_data_set_default_int(settings, "behavior", OPENAVX_BEHAVIOR_KEEP_RUNNING);
 	obs_data_set_default_int(settings, "transport", OAVX_TRANSPORT_TCP);
 	obs_data_set_default_bool(settings, "clear_on_disconnect", true);
@@ -2051,6 +2062,80 @@ static bool on_ui_section_modified(obs_properties_t *props, obs_property_t *prop
 	return true;
 }
 
+static bool preset_matches_settings(int mode, obs_data_t *settings)
+{
+	if (!settings)
+		return false;
+	int bw = (int)obs_data_get_int(settings, "bandwidth");
+	int tr = (int)obs_data_get_int(settings, "transport");
+	int bm = (int)obs_data_get_int(settings, "buffer_mode");
+	int bh = (int)obs_data_get_int(settings, "behavior");
+	int cf = (int)obs_data_get_int(settings, "color_format");
+	int cr = (int)obs_data_get_int(settings, "color_range");
+	int cs = (int)obs_data_get_int(settings, "color_space");
+	bool clr = obs_data_get_bool(settings, "clear_on_disconnect");
+
+	if (mode == OPENAVX_PRESET_LAN) {
+		return bw == OAVX_BANDWIDTH_HIGHEST && tr == OAVX_TRANSPORT_TCP && bm == OPENAVX_BUFFER_FRAMESYNC &&
+		       bh == OPENAVX_BEHAVIOR_KEEP_RUNNING && cf == OAVX_COLOR_FORMAT_UYVY_BGRA &&
+		       cr == OPENAVX_COLOR_RANGE_AUTO && cs == OPENAVX_COLOR_SPACE_AUTO && clr;
+	}
+	if (mode == OPENAVX_PRESET_CLOUD) {
+		return bw == OAVX_BANDWIDTH_LOWEST && tr == OAVX_TRANSPORT_RUDP && bm == OPENAVX_BUFFER_FRAMESYNC &&
+		       bh == OPENAVX_BEHAVIOR_STOP_HIDDEN && cf == OAVX_COLOR_FORMAT_UYVY_BGRA &&
+		       cr == OPENAVX_COLOR_RANGE_AUTO && cs == OPENAVX_COLOR_SPACE_AUTO && clr;
+	}
+	return true;
+}
+
+static bool on_preset_mode_modified(obs_properties_t *props, obs_property_t *property, obs_data_t *settings)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(property);
+	if (!settings)
+		return false;
+
+	int mode = (int)obs_data_get_int(settings, "preset_mode");
+	if (mode == OPENAVX_PRESET_LAN) {
+		obs_data_set_int(settings, "bandwidth", OAVX_BANDWIDTH_HIGHEST);
+		obs_data_set_int(settings, "transport", OAVX_TRANSPORT_TCP);
+		obs_data_set_int(settings, "buffer_mode", OPENAVX_BUFFER_FRAMESYNC);
+		obs_data_set_int(settings, "behavior", OPENAVX_BEHAVIOR_KEEP_RUNNING);
+		obs_data_set_int(settings, "color_format", OAVX_COLOR_FORMAT_UYVY_BGRA);
+		obs_data_set_int(settings, "color_range", OPENAVX_COLOR_RANGE_AUTO);
+		obs_data_set_int(settings, "color_space", OPENAVX_COLOR_SPACE_AUTO);
+		obs_data_set_bool(settings, "clear_on_disconnect", true);
+		return true;
+	}
+	if (mode == OPENAVX_PRESET_CLOUD) {
+		obs_data_set_int(settings, "bandwidth", OAVX_BANDWIDTH_LOWEST);
+		obs_data_set_int(settings, "transport", OAVX_TRANSPORT_RUDP);
+		obs_data_set_int(settings, "buffer_mode", OPENAVX_BUFFER_FRAMESYNC);
+		obs_data_set_int(settings, "behavior", OPENAVX_BEHAVIOR_STOP_HIDDEN);
+		obs_data_set_int(settings, "color_format", OAVX_COLOR_FORMAT_UYVY_BGRA);
+		obs_data_set_int(settings, "color_range", OPENAVX_COLOR_RANGE_AUTO);
+		obs_data_set_int(settings, "color_space", OPENAVX_COLOR_SPACE_AUTO);
+		obs_data_set_bool(settings, "clear_on_disconnect", true);
+		return true;
+	}
+	return false;
+}
+
+static bool on_preset_field_modified(obs_properties_t *props, obs_property_t *property, obs_data_t *settings)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(property);
+	if (!settings)
+		return false;
+
+	int mode = (int)obs_data_get_int(settings, "preset_mode");
+	if (mode != OPENAVX_PRESET_CUSTOM && !preset_matches_settings(mode, settings)) {
+		obs_data_set_int(settings, "preset_mode", OPENAVX_PRESET_CUSTOM);
+		return true;
+	}
+	return false;
+}
+
 static obs_properties_t *openavx_source_get_properties(void *data)
 {
 	struct openavx_source *src = (struct openavx_source *)data;
@@ -2072,6 +2157,12 @@ static obs_properties_t *openavx_source_get_properties(void *data)
 							OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
 
 	obs_properties_add_button2(gen_props, "refresh_streams", TEXT_REFRESH_STREAMS, on_refresh_clicked, NULL);
+	obs_property_t *p_preset = obs_properties_add_list(gen_props, "preset_mode", TEXT_PRESET_MODE,
+							   OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(p_preset, TEXT_PRESET_LAN, OPENAVX_PRESET_LAN);
+	obs_property_list_add_int(p_preset, TEXT_PRESET_CLOUD, OPENAVX_PRESET_CLOUD);
+	obs_property_list_add_int(p_preset, TEXT_PRESET_CUSTOM, OPENAVX_PRESET_CUSTOM);
+	obs_property_set_modified_callback(p_preset, on_preset_mode_modified);
 	obs_properties_add_text(gen_props, "passphrase", TEXT_PASSPHRASE, OBS_TEXT_PASSWORD);
 
 	char stat_buf[300] = {0};
@@ -2124,7 +2215,10 @@ static obs_properties_t *openavx_source_get_properties(void *data)
 	obs_property_list_add_int(p_bh, TEXT_BH_KEEP_RUNNING, OPENAVX_BEHAVIOR_KEEP_RUNNING);
 	obs_property_list_add_int(p_bh, TEXT_BH_STOP_HIDDEN, OPENAVX_BEHAVIOR_STOP_HIDDEN);
 
-	obs_properties_add_bool(gen_props, "clear_on_disconnect", TEXT_CLEAR_DISCONNECT);
+	obs_property_t *p_clr = obs_properties_add_bool(gen_props, "clear_on_disconnect", TEXT_CLEAR_DISCONNECT);
+	obs_property_set_modified_callback(p_bw, on_preset_field_modified);
+	obs_property_set_modified_callback(p_bh, on_preset_field_modified);
+	obs_property_set_modified_callback(p_clr, on_preset_field_modified);
 	obs_properties_add_group(props, "grp_general", TEXT_GROUP_GENERAL, OBS_GROUP_NORMAL, gen_props);
 
 	/* === Group 2: Video & Network === */
@@ -2162,6 +2256,11 @@ static obs_properties_t *openavx_source_get_properties(void *data)
 	obs_property_list_add_int(p_tr, TEXT_TRANSPORT_TCP, OAVX_TRANSPORT_TCP);
 	obs_property_list_add_int(p_tr, TEXT_TRANSPORT_RUDP, OAVX_TRANSPORT_RUDP);
 	obs_property_list_add_int(p_tr, TEXT_TRANSPORT_UDP, OAVX_TRANSPORT_UDP);
+	obs_property_set_modified_callback(p_cf, on_preset_field_modified);
+	obs_property_set_modified_callback(p_cr, on_preset_field_modified);
+	obs_property_set_modified_callback(p_cs, on_preset_field_modified);
+	obs_property_set_modified_callback(p_bm, on_preset_field_modified);
+	obs_property_set_modified_callback(p_tr, on_preset_field_modified);
 	obs_properties_add_group(props, "grp_video_net", TEXT_GROUP_VIDEO_NET, OBS_GROUP_NORMAL, vn_props);
 
 	/* === Group 3: Failover === */
@@ -2218,6 +2317,7 @@ static obs_properties_t *openavx_source_get_properties(void *data)
 
 	/* Concise hover tooltips for non-obvious properties */
 	obs_property_set_long_description(p_sec, obs_module_text("OpenAVX.Source.Tip.Section"));
+	obs_property_set_long_description(p_preset, obs_module_text("OpenAVX.Source.Tip.PresetMode"));
 	obs_property_set_long_description(p_bw, obs_module_text("OpenAVX.Source.Tip.Bandwidth"));
 	obs_property_set_long_description(p_bh, obs_module_text("OpenAVX.Source.Tip.Behavior"));
 	obs_property_set_long_description(p_cf, obs_module_text("OpenAVX.Source.Tip.ColorFormat"));
