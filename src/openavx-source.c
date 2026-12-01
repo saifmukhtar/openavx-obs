@@ -793,6 +793,14 @@ static void emit_video_frame_to_obs(struct openavx_source *src, const oavx_video
 	video_format_get_parameters_for_format(cs, rng, fmt, obs_vf.color_matrix, obs_vf.color_range_min,
 					       obs_vf.color_range_max);
 
+	long prev_w = os_atomic_load_long(&src->width);
+	long prev_h = os_atomic_load_long(&src->height);
+	if (prev_w > 0 && prev_h > 0 && (prev_w != (long)vf->width || prev_h != (long)vf->height)) {
+		obs_log(LOG_INFO, "[source] stream resolution changed %ldx%ld -> %ux%u", prev_w, prev_h, vf->width,
+			vf->height);
+		src->has_pts_offset = false;
+	}
+
 	os_atomic_store_long(&src->width, (long)vf->width);
 	os_atomic_store_long(&src->height, (long)vf->height);
 	obs_source_output_video2(src->source, &obs_vf);
@@ -1177,17 +1185,34 @@ static void *openavx_recv_worker(void *param)
 						was_connected = true;
 						obs_log(LOG_INFO, "[source] connected to '%s' (%s)", parsed_name,
 							telem.remote_endpoint);
+						update_source_telem_status(src, stream, resolved_ep, true);
+					}
+					if (now_ns - last_telem_update_ns > 1000000000ULL) {
+						last_telem_update_ns = now_ns;
+						update_source_telem_status(src, stream, resolved_ep, true);
 					}
 					sync_tally_if_needed(src, stream, &last_sent_tally);
 				} else if (was_connected) {
+					if (oavx_stream_is_on_failover(stream)) {
+						obs_log(LOG_INFO,
+							"[source] primary '%s' disconnected; switched to failover stream",
+							parsed_name);
+						last_sent_tally = -1;
+						src->has_pts_offset = false;
+						update_source_telem_status(src, stream, resolved_ep, true);
+						sleep_interruptible(src, 20);
+						continue;
+					}
 					was_connected = false;
 					obs_log(LOG_WARNING, "[source] connection lost to '%s'; reconnecting",
 						parsed_name);
+					update_source_telem_status(src, NULL, parsed_name, false);
 					oavx_framesync_destroy(fs);
 					fs = NULL;
 					oavx_stream_close(stream);
 					stream = NULL;
 					last_sent_tally = -1;
+					src->has_pts_offset = false;
 					if (clear_on_disc)
 						clear_obs_output(src);
 					sleep_interruptible(src, 300);
