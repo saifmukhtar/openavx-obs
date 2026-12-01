@@ -50,6 +50,7 @@ the Free Software Foundation; either version 2 of the License, or
 #define TEXT_TRANSPORT_TCP       obs_module_text("OpenAVX.Output.Transport.TCP")
 #define TEXT_TRANSPORT_RUDP      obs_module_text("OpenAVX.Output.Transport.RUDP")
 #define TEXT_TRANSPORT_UDP       obs_module_text("OpenAVX.Output.Transport.UDP")
+#define TEXT_MUTE_AUDIO          obs_module_text("OpenAVX.Filter.MuteAudio")
 #define TEXT_STATUS              obs_module_text("OpenAVX.Filter.Status")
 #define TEXT_GROUP_GENERAL       obs_module_text("OpenAVX.Filter.Group.General")
 #define TEXT_GROUP_ENCODING      obs_module_text("OpenAVX.Filter.Group.Encoding")
@@ -72,6 +73,7 @@ struct openavx_filter {
 
 	/* Configuration */
 	bool active;
+	bool mute_audio;
 	bool is_audio_only;
 	char *stream_name;
 	char *groups;
@@ -267,7 +269,7 @@ static void on_filter_audio_capture(void *param, obs_source_t *source, const str
 	af.stride_bytes = (size_t)audio_data->frames * sizeof(float);
 	af.pts_ns = (int64_t)audio_data->timestamp;
 
-	if (muted) {
+	if (muted || filter->mute_audio) {
 		/* When muted, send silence planes to keep receiver audio clock sync locked */
 		af.planes[0] = NULL;
 	} else {
@@ -520,6 +522,7 @@ static void openavx_filter_update(void *data, obs_data_t *settings)
 		return;
 
 	bool new_active = obs_data_get_bool(settings, "active");
+	bool new_mute = obs_data_get_bool(settings, "mute_audio");
 	const char *new_name = obs_data_get_string(settings, "stream_name");
 	const char *new_groups = obs_data_get_string(settings, "groups");
 	const char *new_pass = obs_data_get_string(settings, "passphrase");
@@ -566,6 +569,7 @@ static void openavx_filter_update(void *data, obs_data_t *settings)
 	filter->keyframe_interval = (uint32_t)new_gop;
 	filter->audio_compression = new_ac;
 	filter->transport = new_tr;
+	filter->mute_audio = new_mute;
 	filter->active = new_active;
 
 	if (!new_active) {
@@ -646,6 +650,7 @@ static void *openavx_audio_filter_create(obs_data_t *settings, obs_source_t *sou
 static void openavx_filter_get_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_bool(settings, "active", true);
+	obs_data_set_default_bool(settings, "mute_audio", false);
 	obs_data_set_default_string(settings, "stream_name", "");
 	obs_data_set_default_string(settings, "groups", "");
 	obs_data_set_default_string(settings, "passphrase", "");
@@ -697,6 +702,8 @@ static void apply_filter_tooltips(obs_properties_t *props, bool has_video)
 	if (!props)
 		return;
 	if (has_video) {
+		obs_property_set_long_description(obs_properties_get(props, "mute_audio"),
+						  obs_module_text("OpenAVX.Filter.Tip.MuteAudio"));
 		obs_property_set_long_description(obs_properties_get(props, "video_compression"),
 						  obs_module_text("OpenAVX.Output.Tip.VideoCompression"));
 		obs_property_set_long_description(obs_properties_get(props, "speedhq_quality"),
@@ -726,6 +733,7 @@ static obs_properties_t *openavx_filter_get_properties(void *data)
 	/* === Group 1: General === */
 	obs_properties_t *gen_props = obs_properties_create();
 	obs_properties_add_bool(gen_props, "active", TEXT_ACTIVE);
+	obs_properties_add_bool(gen_props, "mute_audio", TEXT_MUTE_AUDIO);
 	obs_properties_add_text(gen_props, "stream_name", TEXT_STREAM_NAME, OBS_TEXT_DEFAULT);
 	obs_properties_add_text(gen_props, "passphrase", TEXT_PASSPHRASE, OBS_TEXT_PASSWORD);
 
@@ -1023,8 +1031,13 @@ static struct obs_audio_data *openavx_filter_audio(void *data, struct obs_audio_
 	af.stride_bytes = (size_t)audio->frames * sizeof(float);
 	af.pts_ns = (int64_t)audio->timestamp;
 
-	for (size_t i = 0; i < ch && i < 8; ++i) {
-		af.planes[i] = audio->data[i];
+	if (filter->mute_audio) {
+		/* When muted, send silence planes to keep receiver audio clock sync locked */
+		af.planes[0] = NULL;
+	} else {
+		for (size_t i = 0; i < ch && i < 8; ++i) {
+			af.planes[i] = audio->data[i];
+		}
 	}
 
 	if (oavx_stream_send_audio(filter->stream, &af) == OAVX_SUCCESS)
