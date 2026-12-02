@@ -2,6 +2,11 @@
 
 OBS Studio plugin integrating the [OpenAVX](https://github.com/saifmukhtar/openavx) (`libopenavx`) IP audio/video transport stack into OBS Studio as a receiver source (`openavx_source`), dual program/preview outputs (`openavx_output` / `openavx_video_output`), and per-source ISO output filters (`openavx_filter` / `openavx_audio_filter`).
 
+> **Testing Status (`0.1.0` — Initial Testing Release):**
+> This initial `0.1.0` release is intended for **testing setups only**:
+> - **OBS ↔ OBS:** Two OBS Studio instances (one transmitting via `openavx_output` / `openavx_filter`, one receiving via `openavx_source`).
+> - **OBS ↔ OpenAVX CLI:** One OBS Studio instance paired with `openavx capture` or `openavx pattern` from [OpenAVX `v0.4.0`](https://github.com/saifmukhtar/openavx/releases/tag/v0.4.0).
+
 ---
 
 ## Features
@@ -48,7 +53,7 @@ OBS Studio plugin integrating the [OpenAVX](https://github.com/saifmukhtar/opena
 * `openavx` (`libopenavx`), resolved by [`CMakeLists.txt`](CMakeLists.txt) in this order:
   1. Pre-installed CMake package (`find_package(openavx CONFIG QUIET)`, e.g., via `-DCMAKE_PREFIX_PATH=...`).
   2. Local core checkout at `OPENAVX_DIR` (defaults to `../openavx`, built via `add_subdirectory`).
-  3. Automatic Git `FetchContent` from `https://github.com/saifmukhtar/openavx.git` when `OPENAVX_FETCH_GIT=ON` (default `ON`, `OPENAVX_GIT_TAG=main`).
+  3. Automatic Git `FetchContent` from `https://github.com/saifmukhtar/openavx.git` when `OPENAVX_FETCH_GIT=ON` (default `ON`, `OPENAVX_GIT_TAG=v0.4.0`).
 
 ### Linux Build & Local Plugin Install Example
 
