@@ -8,7 +8,7 @@ OBS Studio plugin for **[OpenAVX](https://github.com/saifmukhtar/openavx)** (`li
 > **Testing Status (`0.1.0`):**
 > This is an early testing release — **not every feature is fully tested or guaranteed to work across all setups yet** (e.g., Cloud/WAN relay, failover, PTZ, and all hardware encoder paths). Current testing focuses on:
 > * **OBS ↔ OBS:** Two OBS Studio instances (sender + receiver).
-> * **OBS ↔ OpenAVX CLI:** One OBS Studio instance paired with `openavx capture` or `openavx pattern` from [OpenAVX `v0.4.0`](https://github.com/saifmukhtar/openavx/releases/tag/v0.4.0).
+> * **OBS ↔ OpenAVX CLI (Native Desktop Capture):** Download the standalone OpenAVX CLI from [OpenAVX Releases](https://github.com/saifmukhtar/openavx/releases) (`v0.4.1`+ for Linux Wayland support), run `openavx capture` (or `openavx pattern`) on the sender machine, and add an **OpenAVX Source** in OBS to receive it.
 
 ---
 
@@ -24,7 +24,7 @@ OBS Studio plugin for **[OpenAVX](https://github.com/saifmukhtar/openavx)** (`li
 
 ## Quick Install
 
-Download the archive for your OS from **[Releases](https://github.com/saifmukhtar/openavx-obs/releases)**:
+Download the archive for your OS from **[Releases](https://github.com/saifmukhtar/openavx-obs/releases)** (`libopenavx` is already bundled inside the plugin package — you do **not** need to install `libopenavx` separately):
 
 * **Linux (`openavx-obs-*-x86_64-ubuntu-gnu.tar.xz`):** Extract and copy `openavx-obs.so` + `libopenavx.so.0` into `~/.config/obs-studio/plugins/openavx-obs/bin/64bit/` and `locale/` into `~/.config/obs-studio/plugins/openavx-obs/data/` (or extract system-wide to `/usr`).
 * **Windows (`openavx-obs-*-windows-x64.zip`):** Extract and copy the `openavx-obs` folder into `%APPDATA%\obs-studio\plugins\` (or `C:\ProgramData\obs-studio\plugins\`).
