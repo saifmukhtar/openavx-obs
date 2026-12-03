@@ -759,14 +759,16 @@ static void emit_video_frame_to_obs(struct openavx_source *src, const oavx_video
 	enum video_range_type rng = is_yuv ? VIDEO_RANGE_PARTIAL : VIDEO_RANGE_FULL;
 	uint8_t trc = is_yuv ? VIDEO_TRC_DEFAULT : VIDEO_TRC_SRGB;
 
-	if (is_yuv) {
-		if (vf->color_transfer == OAVX_COLOR_TRANSFER_BT2100_PQ) {
-			cs = VIDEO_CS_2100_PQ;
-			trc = VIDEO_TRC_PQ;
-		} else if (vf->color_transfer == OAVX_COLOR_TRANSFER_BT2100_HLG) {
-			cs = VIDEO_CS_2100_HLG;
-			trc = VIDEO_TRC_HLG;
-		}
+	if (vf->color_transfer == OAVX_COLOR_TRANSFER_BT2100_PQ) {
+		cs = VIDEO_CS_2100_PQ;
+		trc = VIDEO_TRC_PQ;
+	} else if (vf->color_transfer == OAVX_COLOR_TRANSFER_BT2100_HLG) {
+		cs = VIDEO_CS_2100_HLG;
+		trc = VIDEO_TRC_HLG;
+	} else if (is_yuv && vf->color_matrix == OAVX_COLOR_MATRIX_BT2020) {
+		/* libobs has no separate SDR BT.2020 enum; use BT.2100 matrix with SDR transfer */
+		cs = VIDEO_CS_2100_PQ;
+		trc = VIDEO_TRC_DEFAULT;
 	}
 
 	pthread_mutex_lock(&src->cfg_lock);
