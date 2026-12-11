@@ -97,7 +97,7 @@ jobs:
         env:
           VER: ${{ steps.check.outputs.version }}
         run: |
-          : Generate Checksums & Release Notes 🪪
+          : 'Generate Checksums & Release Notes 🪪'
           if [[ "${RUNNER_DEBUG}" ]]; then set -x; fi
           shopt -s extglob
 
