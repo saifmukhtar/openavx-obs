@@ -5,6 +5,16 @@ All notable changes to **openavx-obs** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-12
+
+Updated core engine dependency to **OpenAVX `v0.5.2`** (`libopenavx`).
+
+### Added
+- **Windows `libopus 1.6.1` Bundling:** Built, staged, and preloaded `opus.dll` (`1.6.1`) alongside `openavx.dll` in `openavx-obs/bin/64bit` (with `OPUS-LICENSE.txt` in `data/`) so Windows OBS builds support Opus audio out of the box.
+
+### Changed
+- **Core Engine Upgrade (`v0.4.0` → `v0.5.2`):** Pinned `OPENAVX_GIT_TAG` to `v0.5.2`, bringing 10-bit HDR decode, FFmpeg 9.x (`63`/`61`) runtime probing, Win32 WASAPI loopback recovery, and TSan/RUDP concurrency fixes.
+
 ## [0.1.0] - 2026-12-03
 
 Initial testing release pinned to **OpenAVX `v0.4.0`** (`libopenavx`).

@@ -2,10 +2,10 @@
 
 OBS Studio plugin for **[OpenAVX](https://github.com/saifmukhtar/openavx)** (`libopenavx`) — stream and receive low-latency video, multi-channel audio, HDR metadata, and tally between OBS Studio instances or OpenAVX CLI tools over LAN and WAN.
 
-* **Core Library & CLI:** [github.com/saifmukhtar/openavx](https://github.com/saifmukhtar/openavx) (pinned to `v0.4.0`)
+* **Core Library & CLI:** [github.com/saifmukhtar/openavx](https://github.com/saifmukhtar/openavx) (pinned to `v0.5.2`)
 * **Plugin Downloads:** [Releases](https://github.com/saifmukhtar/openavx-obs/releases)
 
-> **Testing Status (`0.1.0`):**
+> **Testing Status (`0.2.0`):**
 > This is an early testing release — **not every feature is fully tested or guaranteed to work across all setups yet** (e.g., Cloud/WAN relay, failover, PTZ, and all hardware encoder paths). Current testing focuses on:
 > * **OBS ↔ OBS:** Two OBS Studio instances (sender + receiver).
 > * **OBS ↔ OpenAVX CLI (Native Desktop Capture):** Download the standalone OpenAVX CLI from [OpenAVX Releases](https://github.com/saifmukhtar/openavx/releases) (`v0.4.1`+ for Linux Wayland support), run `openavx capture` (or `openavx pattern`) on the sender machine, and add an **OpenAVX Source** in OBS to receive it.
@@ -40,7 +40,7 @@ Download the archive for your OS from **[Releases](https://github.com/saifmukhta
 * [OpenAVX](https://github.com/saifmukhtar/openavx) (`libopenavx`), resolved via:
   1. Installed CMake package (`find_package(openavx)`), or
   2. Local checkout at `OPENAVX_DIR` (defaults to `../openavx`), or
-  3. Automatic `FetchContent` from `https://github.com/saifmukhtar/openavx.git` (`OPENAVX_GIT_TAG=v0.4.0`).
+  3. Automatic `FetchContent` from `https://github.com/saifmukhtar/openavx.git` (`OPENAVX_GIT_TAG=v0.5.2`).
 
 ### Linux Example
 ```bash
