@@ -20,6 +20,13 @@ the Free Software Foundation; either version 2 of the License, or
 #if defined(ENABLE_FRONTEND_API) && defined(ENABLE_QT)
 #include "openavx-output-dialog.hpp"
 #endif
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+static HMODULE g_bundled_opus_dll = NULL;
+#endif
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
@@ -50,6 +57,27 @@ static void openavx_obs_log_cb(oavx_log_level_e level, const char *module, const
 
 bool obs_module_load(void)
 {
+#ifdef _WIN32
+	HMODULE self_mod = NULL;
+	if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			       (LPCSTR)(uintptr_t)&obs_module_load, &self_mod) &&
+	    self_mod) {
+		char mod_path[MAX_PATH] = {0};
+		DWORD len = GetModuleFileNameA(self_mod, mod_path, MAX_PATH);
+		if (len > 0 && len < MAX_PATH) {
+			char *sep = strrchr(mod_path, '\\');
+			if (!sep)
+				sep = strrchr(mod_path, '/');
+			if (sep) {
+				*(sep + 1) = '\0';
+				char opus_path[MAX_PATH] = {0};
+				if (snprintf(opus_path, sizeof(opus_path), "%sopus.dll", mod_path) > 0) {
+					g_bundled_opus_dll = LoadLibraryA(opus_path);
+				}
+			}
+		}
+	}
+#endif
 	oavx_set_log_callback(openavx_obs_log_cb, NULL);
 	obs_log(LOG_INFO, "plugin loaded successfully (version %s)", PLUGIN_VERSION);
 	obs_log(LOG_INFO, "linked against core engine: %s", oavx_version());
@@ -88,5 +116,11 @@ void obs_module_unload(void)
 #endif
 	openavx_source_global_shutdown();
 	oavx_set_log_callback(NULL, NULL);
+#ifdef _WIN32
+	if (g_bundled_opus_dll) {
+		FreeLibrary(g_bundled_opus_dll);
+		g_bundled_opus_dll = NULL;
+	}
+#endif
 	obs_log(LOG_INFO, "plugin unloaded");
 }

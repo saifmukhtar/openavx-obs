@@ -133,6 +133,21 @@ if(OPENAVX_BUNDLE_RUNTIME)
       VERBATIM
     )
     install(FILES "$<TARGET_FILE:openavx::openavx>" DESTINATION "${_name}/bin/64bit")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/deps-win/opus.dll")
+      add_custom_command(
+        TARGET ${CMAKE_PROJECT_NAME}
+        POST_BUILD
+        COMMAND
+          "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/deps-win/opus.dll"
+          "${CMAKE_CURRENT_BINARY_DIR}/rundir/$<CONFIG>"
+        COMMENT "Bundle Opus DLL into rundir"
+        VERBATIM
+      )
+      install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/deps-win/opus.dll" DESTINATION "${_name}/bin/64bit")
+    endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/deps-win/OPUS-LICENSE.txt")
+      install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/deps-win/OPUS-LICENSE.txt" DESTINATION "${_name}/data")
+    endif()
   elseif(APPLE)
     add_custom_command(
       TARGET ${CMAKE_PROJECT_NAME}
