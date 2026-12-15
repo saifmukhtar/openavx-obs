@@ -53,6 +53,7 @@ function Package {
         ErrorAction = 'SilentlyContinue'
         Path = @(
             "${ProjectRoot}/release/${ProductName}-*-windows-*.zip"
+            "${ProjectRoot}/release/${ProductName}-*-windows-*.exe"
         )
     }
 
@@ -66,6 +67,32 @@ function Package {
         Verbose = ($Env:CI -ne $null)
     }
     Compress-Archive -Force @CompressArgs
+    Log-Group
+
+    Log-Group "Building Windows Installer (.exe)..."
+    $IsccCmd = Get-Command 'iscc' -ErrorAction SilentlyContinue
+    $IsccPath = if ($IsccCmd) { $IsccCmd.Source } else { 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' }
+    if (-not (Test-Path $IsccPath)) {
+        throw "Inno Setup compiler (ISCC.exe) not found at '$IsccPath'"
+    }
+
+    $IssFile = Join-Path $ScriptHome 'installer-windows.iss'
+    $SourceDir = "${ProjectRoot}/release/${Configuration}"
+    $OutputDir = "${ProjectRoot}/release"
+    & $IsccPath `
+        "/DName=${ProductName}" `
+        "/DDisplayName=$($BuildSpec.displayName)" `
+        "/DVersion=${ProductVersion}" `
+        "/DAuthor=$($BuildSpec.author)" `
+        "/DWebsite=$($BuildSpec.website)" `
+        "/DOutputName=${OutputName}" `
+        "/DProjectRoot=${ProjectRoot}" `
+        "/DSourceDir=${SourceDir}" `
+        "/DOutputDir=${OutputDir}" `
+        $IssFile
+    if ($LASTEXITCODE -ne 0) {
+        throw "ISCC.exe failed with exit code $LASTEXITCODE"
+    }
     Log-Group
 }
 
