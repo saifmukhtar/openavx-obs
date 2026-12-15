@@ -5,6 +5,12 @@ All notable changes to **openavx-obs** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-15
+
+### Added
+- **Windows `.exe` Installer:** Added an Inno Setup 6 installer (`openavx-obs-0.2.1-windows-x64-setup.exe`) in CI alongside the `.zip` archive, installing into `%ProgramData%\obs-studio\plugins` with an uninstaller entry.
+- **2-Click Diagnostics & Issue Reporting:** Added a **Diagnostics** tab plus **Copy Diagnostics** and **Report Issue** buttons in **Tools → OpenAVX Output Settings** (capturing environment info, Windows `opus.dll` preload status, sanitized config, live status, and recent `[openavx-obs]` / `[core/...]` logs), paired with `.github/ISSUE_TEMPLATE/test-report.yml`.
+
 ## [0.2.0] - 2026-12-12
 
 Updated core engine dependency to **OpenAVX `v0.5.2`** (`libopenavx`).

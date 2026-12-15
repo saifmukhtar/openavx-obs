@@ -38,7 +38,7 @@
     },
     "name": "openavx-obs",
     "displayName": "OpenAVX for OBS Studio",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "author": "Saif Mukhtar",
     "website": "https://github.com/saifmukhtar/openavx-obs",
     "email": "saifmukhtar@openavx.xyz"

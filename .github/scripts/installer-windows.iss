@@ -5,7 +5,7 @@
   #define DisplayName "OpenAVX for OBS Studio"
 #endif
 #ifndef Version
-  #define Version "0.2.0"
+  #define Version "0.2.1"
 #endif
 #ifndef Author
   #define Author "Saif Mukhtar"
@@ -14,7 +14,7 @@
   #define Website "https://github.com/saifmukhtar/openavx-obs"
 #endif
 #ifndef OutputName
-  #define OutputName "openavx-obs-0.2.0-windows-x64"
+  #define OutputName "openavx-obs-0.2.1-windows-x64"
 #endif
 #ifndef ProjectRoot
   #define ProjectRoot "..\.."
