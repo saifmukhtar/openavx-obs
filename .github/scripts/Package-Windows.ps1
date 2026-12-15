@@ -93,6 +93,11 @@ function Package {
     if ($LASTEXITCODE -ne 0) {
         throw "ISCC.exe failed with exit code $LASTEXITCODE"
     }
+
+    $SetupExePath = "${OutputDir}/${OutputName}-setup.exe"
+    $SetupZipPath = "${OutputDir}/${OutputName}-setup-exe.zip"
+    Compress-Archive -Force -Path $SetupExePath -DestinationPath $SetupZipPath -CompressionLevel 'Optimal'
+    Remove-Item -Force $SetupExePath
     Log-Group
 }
 
