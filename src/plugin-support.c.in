@@ -17,7 +17,12 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 */
 
 #include <plugin-support.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <pthread.h>
+#endif
 
 const char *PLUGIN_NAME = "@CMAKE_PROJECT_NAME@";
 const char *PLUGIN_VERSION = "@CMAKE_PROJECT_VERSION@";
@@ -25,7 +30,15 @@ const char *PLUGIN_VERSION = "@CMAKE_PROJECT_VERSION@";
 #define OPENAVX_DIAG_LOG_CAP 64
 #define OPENAVX_DIAG_LINE_LEN 256
 
+#ifdef _WIN32
+static SRWLOCK g_diag_log_lock = SRWLOCK_INIT;
+#define DIAG_LOCK() AcquireSRWLockExclusive(&g_diag_log_lock)
+#define DIAG_UNLOCK() ReleaseSRWLockExclusive(&g_diag_log_lock)
+#else
 static pthread_mutex_t g_diag_log_lock = PTHREAD_MUTEX_INITIALIZER;
+#define DIAG_LOCK() pthread_mutex_lock(&g_diag_log_lock)
+#define DIAG_UNLOCK() pthread_mutex_unlock(&g_diag_log_lock)
+#endif
 static char g_diag_logs[OPENAVX_DIAG_LOG_CAP][OPENAVX_DIAG_LINE_LEN];
 static size_t g_diag_log_head = 0;
 static size_t g_diag_log_count = 0;
@@ -54,12 +67,12 @@ static void diag_record_line(int log_level, const char *msg)
 			line[i] = ' ';
 	}
 
-	pthread_mutex_lock(&g_diag_log_lock);
+	DIAG_LOCK();
 	memcpy(g_diag_logs[g_diag_log_head], line, sizeof(line));
 	g_diag_log_head = (g_diag_log_head + 1) % OPENAVX_DIAG_LOG_CAP;
 	if (g_diag_log_count < OPENAVX_DIAG_LOG_CAP)
 		g_diag_log_count++;
-	pthread_mutex_unlock(&g_diag_log_lock);
+	DIAG_UNLOCK();
 }
 
 size_t openavx_diag_copy_recent_logs(char *out_buf, size_t out_cap)
@@ -70,7 +83,7 @@ size_t openavx_diag_copy_recent_logs(char *out_buf, size_t out_cap)
 	out_buf[0] = '\0';
 	size_t written = 0;
 
-	pthread_mutex_lock(&g_diag_log_lock);
+	DIAG_LOCK();
 	size_t start = (g_diag_log_count < OPENAVX_DIAG_LOG_CAP)
 			       ? 0
 			       : g_diag_log_head;
@@ -85,7 +98,7 @@ size_t openavx_diag_copy_recent_logs(char *out_buf, size_t out_cap)
 		out_buf[written++] = '\n';
 	}
 	out_buf[written] = '\0';
-	pthread_mutex_unlock(&g_diag_log_lock);
+	DIAG_UNLOCK();
 
 	return written;
 }
