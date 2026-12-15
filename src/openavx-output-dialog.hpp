@@ -20,6 +20,7 @@ class QDialogButtonBox;
 class QFormLayout;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QPushButton;
 class QSlider;
 class QSpinBox;
@@ -43,8 +44,12 @@ private slots:
 	void onAccept();
 	void onRestoreDefaults();
 	void refreshStatus();
+	void refreshDiagnostics();
+	void onCopyDiagnostics();
+	void onReportIssue();
 
 private:
+	QString buildDiagnosticsText() const;
 	void loadConfigToUi(const struct openavx_output_config &cfg);
 	struct openavx_output_config readConfigFromUi() const;
 	bool validateUi(QString &errorOut) const;
@@ -86,6 +91,11 @@ private:
 	QComboBox *m_audioComp = nullptr;
 	QComboBox *m_audioTrack = nullptr;
 	QComboBox *m_transport = nullptr;
+
+	QPlainTextEdit *m_diagText = nullptr;
+	QPushButton *m_diagRefreshBtn = nullptr;
+	QPushButton *m_copyDiagBtn = nullptr;
+	QPushButton *m_reportIssueBtn = nullptr;
 
 	QLabel *m_errorBanner = nullptr;
 	QDialogButtonBox *m_buttonBox = nullptr;

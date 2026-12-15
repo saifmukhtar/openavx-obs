@@ -27,11 +27,17 @@ extern "C" {
 #include <stdarg.h>
 #include <string.h>
 
+#include <stdbool.h>
+#include <stddef.h>
+
 extern const char *PLUGIN_NAME;
 extern const char *PLUGIN_VERSION;
 
 void obs_log(int log_level, const char *format, ...);
 extern void blogva(int log_level, const char *format, va_list args);
+
+size_t openavx_diag_copy_recent_logs(char *out_buf, size_t out_cap);
+bool openavx_obs_has_bundled_opus(void);
 
 #ifdef __cplusplus
 }

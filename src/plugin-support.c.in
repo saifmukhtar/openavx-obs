@@ -17,21 +17,99 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 */
 
 #include <plugin-support.h>
+#include <pthread.h>
 
 const char *PLUGIN_NAME = "@CMAKE_PROJECT_NAME@";
 const char *PLUGIN_VERSION = "@CMAKE_PROJECT_VERSION@";
+
+#define OPENAVX_DIAG_LOG_CAP 64
+#define OPENAVX_DIAG_LINE_LEN 256
+
+static pthread_mutex_t g_diag_log_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_diag_logs[OPENAVX_DIAG_LOG_CAP][OPENAVX_DIAG_LINE_LEN];
+static size_t g_diag_log_head = 0;
+static size_t g_diag_log_count = 0;
+
+static const char *diag_level_tag(int log_level)
+{
+	/* Matches libobs/util/base.h: LOG_ERROR=100, LOG_WARNING=200, LOG_INFO=300, LOG_DEBUG=400 */
+	if (log_level <= 100)
+		return "ERR";
+	if (log_level <= 200)
+		return "WRN";
+	if (log_level <= 300)
+		return "INF";
+	return "DBG";
+}
+
+static void diag_record_line(int log_level, const char *msg)
+{
+	char line[OPENAVX_DIAG_LINE_LEN];
+	int n = snprintf(line, sizeof(line), "[%s] %s", diag_level_tag(log_level), msg ? msg : "");
+	if (n < 0)
+		return;
+
+	for (size_t i = 0; line[i] != '\0'; ++i) {
+		if (line[i] == '\r' || line[i] == '\n')
+			line[i] = ' ';
+	}
+
+	pthread_mutex_lock(&g_diag_log_lock);
+	memcpy(g_diag_logs[g_diag_log_head], line, sizeof(line));
+	g_diag_log_head = (g_diag_log_head + 1) % OPENAVX_DIAG_LOG_CAP;
+	if (g_diag_log_count < OPENAVX_DIAG_LOG_CAP)
+		g_diag_log_count++;
+	pthread_mutex_unlock(&g_diag_log_lock);
+}
+
+size_t openavx_diag_copy_recent_logs(char *out_buf, size_t out_cap)
+{
+	if (!out_buf || out_cap == 0)
+		return 0;
+
+	out_buf[0] = '\0';
+	size_t written = 0;
+
+	pthread_mutex_lock(&g_diag_log_lock);
+	size_t start = (g_diag_log_count < OPENAVX_DIAG_LOG_CAP)
+			       ? 0
+			       : g_diag_log_head;
+	for (size_t i = 0; i < g_diag_log_count; ++i) {
+		size_t idx = (start + i) % OPENAVX_DIAG_LOG_CAP;
+		const char *entry = g_diag_logs[idx];
+		size_t len = strlen(entry);
+		if (written + len + 2 > out_cap)
+			break;
+		memcpy(out_buf + written, entry, len);
+		written += len;
+		out_buf[written++] = '\n';
+	}
+	out_buf[written] = '\0';
+	pthread_mutex_unlock(&g_diag_log_lock);
+
+	return written;
+}
 
 void obs_log(int log_level, const char *format, ...)
 {
 	size_t length = 4 + strlen(PLUGIN_NAME) + strlen(format);
 
 	char *template = malloc(length + 1);
+	if (!template)
+		return;
 
-	snprintf(template, length, "[%s] %s", PLUGIN_NAME, format);
+	snprintf(template, length + 1, "[%s] %s", PLUGIN_NAME, format);
 
-	va_list(args);
+	va_list args;
+	va_list diag_args;
+	char diag_msg[OPENAVX_DIAG_LINE_LEN];
 
 	va_start(args, format);
+	va_copy(diag_args, args);
+	vsnprintf(diag_msg, sizeof(diag_msg), format, diag_args);
+	va_end(diag_args);
+
+	diag_record_line(log_level, diag_msg);
 	blogva(log_level, template, args);
 	va_end(args);
 

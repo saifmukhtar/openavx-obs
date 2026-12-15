@@ -11,26 +11,33 @@ the Free Software Foundation; either version 2 of the License, or
 #include "openavx-output-dialog.hpp"
 #include "openavx-output-controller.h"
 
+#include <obs.h>
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <openavx.h>
+#include <plugin-support.h>
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDialogButtonBox>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
+#include <QSysInfo>
 #include <QTabWidget>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -371,6 +378,26 @@ OpenAVXOutputDialog::OpenAVXOutputDialog(QWidget *parent) : QDialog(parent)
 
 	tabs->addTab(netTab, obsText("OpenAVX.Dialog.Tab.Network"));
 
+	auto *diagTab = new QWidget(this);
+	auto *diagTabLayout = new QVBoxLayout(diagTab);
+	auto *diagHint = new QLabel(obsText("OpenAVX.Dialog.DiagnosticsHint"), diagTab);
+	diagHint->setWordWrap(true);
+	diagTabLayout->addWidget(diagHint);
+
+	m_diagText = new QPlainTextEdit(diagTab);
+	m_diagText->setReadOnly(true);
+	m_diagText->setLineWrapMode(QPlainTextEdit::NoWrap);
+	m_diagText->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+	diagTabLayout->addWidget(m_diagText, 1);
+
+	auto *diagBtns = new QHBoxLayout();
+	m_diagRefreshBtn = new QPushButton(obsText("OpenAVX.Dialog.RefreshDiagnostics"), diagTab);
+	diagBtns->addWidget(m_diagRefreshBtn);
+	diagBtns->addStretch(1);
+	diagTabLayout->addLayout(diagBtns);
+
+	tabs->addTab(diagTab, obsText("OpenAVX.Dialog.Tab.Diagnostics"));
+
 	root->addWidget(tabs, 1);
 
 	m_errorBanner = new QLabel(this);
@@ -379,10 +406,18 @@ OpenAVXOutputDialog::OpenAVXOutputDialog(QWidget *parent) : QDialog(parent)
 	m_errorBanner->hide();
 	root->addWidget(m_errorBanner);
 
+	auto *footerRow = new QHBoxLayout();
+	m_copyDiagBtn = new QPushButton(obsText("OpenAVX.Dialog.CopyDiagnostics"), this);
+	m_reportIssueBtn = new QPushButton(obsText("OpenAVX.Dialog.ReportIssue"), this);
+	footerRow->addWidget(m_copyDiagBtn);
+	footerRow->addWidget(m_reportIssueBtn);
+	footerRow->addStretch(1);
+
 	m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel |
 						   QDialogButtonBox::RestoreDefaults,
 					   this);
-	root->addWidget(m_buttonBox);
+	footerRow->addWidget(m_buttonBox);
+	root->addLayout(footerRow);
 
 	connect(m_videoComp, &QComboBox::currentIndexChanged, this, &OpenAVXOutputDialog::onVideoCompressionChanged);
 	connect(m_speedhqQuality, &QSlider::valueChanged, this, &OpenAVXOutputDialog::onQualityChanged);
@@ -400,6 +435,13 @@ OpenAVXOutputDialog::OpenAVXOutputDialog(QWidget *parent) : QDialog(parent)
 			QApplication::clipboard()->setText(m_rtspUrlLabel->text());
 			showBanner(obsText("OpenAVX.Dialog.CopiedUrl"), false);
 		}
+	});
+	connect(m_diagRefreshBtn, &QPushButton::clicked, this, &OpenAVXOutputDialog::refreshDiagnostics);
+	connect(m_copyDiagBtn, &QPushButton::clicked, this, &OpenAVXOutputDialog::onCopyDiagnostics);
+	connect(m_reportIssueBtn, &QPushButton::clicked, this, &OpenAVXOutputDialog::onReportIssue);
+	connect(tabs, &QTabWidget::currentChanged, this, [this, tabs, diagTab](int idx) {
+		if (tabs->widget(idx) == diagTab)
+			refreshDiagnostics();
 	});
 	connect(m_buttonBox, &QDialogButtonBox::accepted, this, &OpenAVXOutputDialog::onAccept);
 	connect(m_buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -423,6 +465,7 @@ void OpenAVXOutputDialog::reloadFromController()
 	loadConfigToUi(cfg);
 	m_errorBanner->hide();
 	refreshStatus();
+	refreshDiagnostics();
 }
 
 void OpenAVXOutputDialog::loadConfigToUi(const struct openavx_output_config &cfg)
@@ -676,6 +719,152 @@ void OpenAVXOutputDialog::refreshStatus()
 		m_rtspUrlLabel->setText(obsText("OpenAVX.Dialog.ServerInactiveUrl"));
 		m_copyRtspBtn->setEnabled(false);
 	}
+}
+
+QString OpenAVXOutputDialog::buildDiagnosticsText() const
+{
+	struct openavx_output_config cfg;
+	openavx_output_controller_get_config(&cfg);
+	struct openavx_output_status st;
+	openavx_output_controller_get_status(&st);
+
+	auto videoCompName = [](int v) -> const char * {
+		switch (v) {
+		case 0:
+			return "Uncompressed";
+		case 1:
+			return "SpeedHQ";
+		case 2:
+			return "H.264";
+		case 3:
+			return "HEVC";
+		case 4:
+			return "AV1";
+		default:
+			return "Unknown";
+		}
+	};
+	auto audioCompName = [](int a) -> const char * {
+		switch (a) {
+		case OAVX_AUDIO_COMPRESSION_OFF:
+			return "Off (PCM)";
+		case OAVX_AUDIO_COMPRESSION_ADAPTIVE:
+			return "Adaptive";
+		case OAVX_AUDIO_COMPRESSION_MANUAL:
+			return "Compressed";
+		default:
+			return "Unknown";
+		}
+	};
+	auto transportName = [](int t) -> const char * {
+		switch (t) {
+		case OAVX_TRANSPORT_TCP:
+			return "TCP";
+		case OAVX_TRANSPORT_RUDP:
+			return "RUDP";
+		case OAVX_TRANSPORT_UDP:
+			return "UDP";
+		default:
+			return "Unknown";
+		}
+	};
+
+#ifdef _WIN32
+	const char *opusPreload = openavx_obs_has_bundled_opus() ? "loaded" : "not_loaded";
+#else
+	const char *opusPreload = "system_runtime";
+#endif
+
+	char logBuf[16384];
+	openavx_diag_copy_recent_logs(logBuf, sizeof(logBuf));
+
+	QString out;
+	out += QStringLiteral("### Environment\n");
+	out += QStringLiteral("- openavx-obs: `%1`\n").arg(QString::fromUtf8(PLUGIN_VERSION));
+	out += QStringLiteral("- libopenavx: `%1`\n").arg(QString::fromUtf8(oavx_version()));
+	out += QStringLiteral("- OBS Studio: `%1`\n").arg(QString::fromUtf8(obs_get_version_string()));
+	out += QStringLiteral("- OS: `%1` (`%2`)\n")
+		       .arg(QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture());
+	out += QStringLiteral("- CPU Validated: `%1`\n")
+		       .arg(oavx_is_supported_cpu() ? QStringLiteral("yes") : QStringLiteral("generic"));
+	out += QStringLiteral("- Windows opus.dll preload: `%1`\n").arg(QString::fromUtf8(opusPreload));
+
+	out += QStringLiteral("\n### Output Configuration (Sanitized)\n");
+	out += QStringLiteral("- Main: enabled=`%1`, name=`%2`, groups=`%3`\n")
+		       .arg(cfg.main_enabled ? "true" : "false", QString::fromUtf8(cfg.main_name),
+			    cfg.main_groups[0] ? QString::fromUtf8(cfg.main_groups) : QStringLiteral("<public>"));
+	out += QStringLiteral("- Preview: enabled=`%1`, audio=`%2`, name=`%3`, groups=`%4`\n")
+		       .arg(cfg.preview_enabled ? "true" : "false", cfg.preview_include_audio ? "true" : "false",
+			    QString::fromUtf8(cfg.preview_name),
+			    cfg.preview_groups[0] ? QString::fromUtf8(cfg.preview_groups) : QStringLiteral("<public>"));
+	out += QStringLiteral("- Video: `%1` (quality=%2, bitrate=%3 kbps, keyint=%4, color=%5)\n")
+		       .arg(QString::fromUtf8(videoCompName(cfg.video_compression)))
+		       .arg(cfg.speedhq_quality)
+		       .arg(cfg.bitrate_kbps)
+		       .arg(cfg.keyframe_interval)
+		       .arg(cfg.color_format);
+	out += QStringLiteral("- Audio: `%1` (track=%2) | Transport: `%3`\n")
+		       .arg(QString::fromUtf8(audioCompName(cfg.audio_compression)))
+		       .arg(cfg.audio_track)
+		       .arg(QString::fromUtf8(transportName(cfg.transport)));
+	out += QStringLiteral("- Passphrase: `%1` | Bind IP: `%2` | Failover: `%3`\n")
+		       .arg(cfg.passphrase[0] ? QStringLiteral("<redacted>") : QStringLiteral("<none>"),
+			    cfg.bind_ip[0] ? QString::fromUtf8(cfg.bind_ip) : QStringLiteral("<auto>"),
+			    cfg.failover_target[0] ? QString::fromUtf8(cfg.failover_target) : QStringLiteral("<none>"));
+	out += QStringLiteral("- Servers: web_preview=`%1` (%2), rtsp=`%3` (%4)\n")
+		       .arg(cfg.web_preview_enabled ? "true" : "false")
+		       .arg(cfg.web_preview_port)
+		       .arg(cfg.rtsp_enabled ? "true" : "false")
+		       .arg(cfg.rtsp_port);
+
+	out += QStringLiteral("\n### Live Output Status\n");
+	out += QStringLiteral("- Frontend Ready: `%1`\n").arg(st.frontend_ready ? "true" : "false");
+	out += QStringLiteral(
+		       "- Main: active=`%1`, frames=%2, dropped=%3, bytes=%4, congestion=%5, clients=%6, err=`%7`\n")
+		       .arg(st.main_active ? "true" : "false")
+		       .arg(st.main_total_frames)
+		       .arg(st.main_dropped_frames)
+		       .arg(st.main_total_bytes)
+		       .arg(QString::number(st.main_congestion, 'f', 2))
+		       .arg(st.main_clients)
+		       .arg(st.main_last_error[0] ? QString::fromUtf8(st.main_last_error) : QStringLiteral("<none>"));
+	out += QStringLiteral(
+		       "- Preview: active=`%1`, frames=%2, dropped=%3, bytes=%4, congestion=%5, clients=%6, err=`%7`\n")
+		       .arg(st.preview_active ? "true" : "false")
+		       .arg(st.preview_total_frames)
+		       .arg(st.preview_dropped_frames)
+		       .arg(st.preview_total_bytes)
+		       .arg(QString::number(st.preview_congestion, 'f', 2))
+		       .arg(st.preview_clients)
+		       .arg(st.preview_last_error[0] ? QString::fromUtf8(st.preview_last_error)
+						     : QStringLiteral("<none>"));
+
+	out += QStringLiteral("\n### Recent OpenAVX Logs\n```text\n%1```\n")
+		       .arg(logBuf[0] ? QString::fromUtf8(logBuf) : QStringLiteral("(no logs captured yet)\n"));
+	return out;
+}
+
+void OpenAVXOutputDialog::refreshDiagnostics()
+{
+	if (m_diagText)
+		m_diagText->setPlainText(buildDiagnosticsText());
+}
+
+void OpenAVXOutputDialog::onCopyDiagnostics()
+{
+	QString text = buildDiagnosticsText();
+	if (m_diagText)
+		m_diagText->setPlainText(text);
+	QApplication::clipboard()->setText(text);
+	showBanner(obsText("OpenAVX.Dialog.CopiedDiagnostics"), false);
+}
+
+void OpenAVXOutputDialog::onReportIssue()
+{
+	onCopyDiagnostics();
+	QDesktopServices::openUrl(
+		QUrl(QStringLiteral("https://github.com/saifmukhtar/openavx-obs/issues/new?template=test-report.yml")));
+	showBanner(obsText("OpenAVX.Dialog.OpenedReportUrl"), false);
 }
 
 extern "C" void openavx_output_ui_init(void)

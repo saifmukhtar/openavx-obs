@@ -1,0 +1,50 @@
+name: OpenAVX OBS Test Report / Bug
+description: Report test results or an issue using the 1-click diagnostics from OpenAVX Output Settings.
+title: "[Test/Bug]: "
+labels: ["test-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If you clicked **Report Issue** inside OBS (`Tools -> OpenAVX Output Settings`), the diagnostics are already on your clipboard — just press **Ctrl+V** in the Diagnostics box below.
+
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Result
+      options:
+        - Failed / Crash / Error
+        - Partial (video or audio issue)
+        - Worked (success report)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: setup
+    attributes:
+      label: Test Setup
+      options:
+        - Windows <-> Windows (LAN / Ethernet)
+        - Windows <-> Windows (Wi-Fi)
+        - Windows <-> Linux
+        - Windows <-> macOS
+        - Localhost / Single PC
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Briefly describe what you tested and what you observed (e.g., no video, high latency, OBS freeze, clean 1080p60 stream).
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Paste Diagnostics (Ctrl+V)
+      description: From OBS -> Tools -> OpenAVX Output Settings -> Copy Diagnostics / Report Issue.
+    validations:
+      required: false

@@ -55,6 +55,15 @@ static void openavx_obs_log_cb(oavx_log_level_e level, const char *module, const
 	obs_log(obs_level, "[core/%s] %s", module ? module : "avx", message ? message : "");
 }
 
+bool openavx_obs_has_bundled_opus(void)
+{
+#ifdef _WIN32
+	return g_bundled_opus_dll != NULL;
+#else
+	return false;
+#endif
+}
+
 bool obs_module_load(void)
 {
 #ifdef _WIN32
@@ -81,6 +90,10 @@ bool obs_module_load(void)
 	oavx_set_log_callback(openavx_obs_log_cb, NULL);
 	obs_log(LOG_INFO, "plugin loaded successfully (version %s)", PLUGIN_VERSION);
 	obs_log(LOG_INFO, "linked against core engine: %s", oavx_version());
+#ifdef _WIN32
+	obs_log(g_bundled_opus_dll ? LOG_INFO : LOG_WARNING, "bundled opus.dll preload: %s",
+		g_bundled_opus_dll ? "loaded" : "not found");
+#endif
 
 	openavx_source_global_init();
 
