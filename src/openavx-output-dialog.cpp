@@ -392,7 +392,11 @@ OpenAVXOutputDialog::OpenAVXOutputDialog(QWidget *parent) : QDialog(parent)
 
 	auto *diagBtns = new QHBoxLayout();
 	m_diagRefreshBtn = new QPushButton(obsText("OpenAVX.Dialog.RefreshDiagnostics"), diagTab);
+	m_copyDiagBtn = new QPushButton(obsText("OpenAVX.Dialog.CopyDiagnostics"), diagTab);
+	m_reportIssueBtn = new QPushButton(obsText("OpenAVX.Dialog.ReportIssue"), diagTab);
 	diagBtns->addWidget(m_diagRefreshBtn);
+	diagBtns->addWidget(m_copyDiagBtn);
+	diagBtns->addWidget(m_reportIssueBtn);
 	diagBtns->addStretch(1);
 	diagTabLayout->addLayout(diagBtns);
 
@@ -406,18 +410,10 @@ OpenAVXOutputDialog::OpenAVXOutputDialog(QWidget *parent) : QDialog(parent)
 	m_errorBanner->hide();
 	root->addWidget(m_errorBanner);
 
-	auto *footerRow = new QHBoxLayout();
-	m_copyDiagBtn = new QPushButton(obsText("OpenAVX.Dialog.CopyDiagnostics"), this);
-	m_reportIssueBtn = new QPushButton(obsText("OpenAVX.Dialog.ReportIssue"), this);
-	footerRow->addWidget(m_copyDiagBtn);
-	footerRow->addWidget(m_reportIssueBtn);
-	footerRow->addStretch(1);
-
 	m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel |
 						   QDialogButtonBox::RestoreDefaults,
 					   this);
-	footerRow->addWidget(m_buttonBox);
-	root->addLayout(footerRow);
+	root->addWidget(m_buttonBox);
 
 	connect(m_videoComp, &QComboBox::currentIndexChanged, this, &OpenAVXOutputDialog::onVideoCompressionChanged);
 	connect(m_speedhqQuality, &QSlider::valueChanged, this, &OpenAVXOutputDialog::onQualityChanged);
