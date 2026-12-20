@@ -201,6 +201,9 @@ struct openavx_source {
 	volatile long height;
 	uint64_t video_frames;
 	uint64_t audio_frames;
+	uint64_t stats_last_log_ns;
+	uint64_t stats_last_video;
+	uint64_t stats_last_audio;
 	bool has_pts_offset;
 	int64_t pts_offset_ns;
 	uint64_t last_pts_anchor_ns;
@@ -898,6 +901,24 @@ static void update_source_telem_status(struct openavx_source *src, oavx_stream_t
 		oavx_stream_get_telemetry(stream, &telem);
 		uint32_t w = (uint32_t)os_atomic_load_long(&src->width);
 		uint32_t h = (uint32_t)os_atomic_load_long(&src->height);
+		uint64_t now_ns = os_gettime_ns();
+		if (src->stats_last_log_ns == 0) {
+			src->stats_last_log_ns = now_ns;
+			src->stats_last_video = src->video_frames;
+			src->stats_last_audio = src->audio_frames;
+		} else if (now_ns - src->stats_last_log_ns >= 5000000000ULL) {
+			double dt_s = (double)(now_ns - src->stats_last_log_ns) / 1000000000.0;
+			double v_fps = (double)(src->video_frames - src->stats_last_video) / dt_s;
+			double a_fps = (double)(src->audio_frames - src->stats_last_audio) / dt_s;
+			obs_log(LOG_INFO,
+				"[source] stats: v_fps=%.2f a_fps=%.2f total_v=%" PRIu64
+				" res=%ux%u mbps=%.2f rtt_ms=%.2f dropped=%" PRId64,
+				v_fps, a_fps, src->video_frames, w, h, (double)telem.bitrate_mbps,
+				(double)telem.kernel_rtt_ms, (int64_t)telem.dropped_frames_total);
+			src->stats_last_log_ns = now_ns;
+			src->stats_last_video = src->video_frames;
+			src->stats_last_audio = src->audio_frames;
+		}
 		bool on_failover = oavx_stream_is_on_failover(stream);
 		bool rec_active = false;
 		oavx_stream_record_status(stream, &rec_active, NULL, NULL);
@@ -917,7 +938,7 @@ static void update_source_telem_status(struct openavx_source *src, oavx_stream_t
 				 on_failover ? " [FAILOVER]" : "", rec_active ? " [REC]" : "");
 		}
 	} else if (safe_ep[0]) {
-		snprintf(buf, sizeof(buf), "Connecting to %s...", safe_ep);
+		snprintf(buf, sizeof(buf), "Connecting to %.230s...", safe_ep);
 	} else {
 		snprintf(buf, sizeof(buf), "Waiting for stream discovery...");
 	}
@@ -1044,6 +1065,7 @@ static void *openavx_recv_worker(void *param)
 	bool warned_compressed = false;
 	bool was_connected = false;
 	uint64_t next_fs_tick_ns = 0;
+	uint64_t last_fs_audio_ns = 0;
 	double audio_sample_acc = 0.0;
 	uint64_t last_telem_update_ns = 0;
 	char resolved_ep[256] = {0};
@@ -1147,6 +1169,7 @@ static void *openavx_recv_worker(void *param)
 			if (buffer_mode == OPENAVX_BUFFER_FRAMESYNC) {
 				fs = oavx_framesync_create(stream);
 				next_fs_tick_ns = os_gettime_ns();
+				last_fs_audio_ns = 0;
 				audio_sample_acc = 0.0;
 			}
 		}
@@ -1184,8 +1207,9 @@ static void *openavx_recv_worker(void *param)
 			oavx_video_frame_t vf;
 			memset(&vf, 0, sizeof(vf));
 			oavx_framesync_capture_video(fs, &vf, 0);
+			uint64_t video_ts_ns = os_gettime_ns();
 			if (vf.planes[0] && bandwidth != OAVX_BANDWIDTH_AUDIO_ONLY) {
-				emit_video_frame_to_obs(src, &vf, now_ns, &warned_compressed);
+				emit_video_frame_to_obs(src, &vf, video_ts_ns, &warned_compressed);
 			}
 			oavx_framesync_free_video(fs, &vf);
 
@@ -1232,7 +1256,15 @@ static void *openavx_recv_worker(void *param)
 				}
 
 				if (telem.audio_frames_total > 0) {
-					audio_sample_acc += ((double)tick_ns * (double)sample_rate) / 1000000000.0;
+					uint64_t audio_now_ns = os_gettime_ns();
+					uint64_t dt_ns = (last_fs_audio_ns == 0 || audio_now_ns <= last_fs_audio_ns)
+								 ? tick_ns
+								 : (audio_now_ns - last_fs_audio_ns);
+					if (dt_ns > 100000000ULL)
+						dt_ns = 100000000ULL;
+					last_fs_audio_ns = audio_now_ns;
+
+					audio_sample_acc += ((double)dt_ns * (double)sample_rate) / 1000000000.0;
 					uint32_t target_samples = (uint32_t)llround(audio_sample_acc);
 					audio_sample_acc -= (double)target_samples;
 					if (target_samples > 0 && target_samples <= 4800) {
@@ -1240,7 +1272,7 @@ static void *openavx_recv_worker(void *param)
 						memset(&af, 0, sizeof(af));
 						oavx_framesync_capture_audio(fs, &af, sample_rate, channels,
 									     target_samples);
-						emit_audio_frame_to_obs(src, &af, now_ns);
+						emit_audio_frame_to_obs(src, &af, audio_now_ns);
 						oavx_framesync_free_audio(fs, &af);
 					}
 				}

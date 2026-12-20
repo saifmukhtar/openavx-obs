@@ -75,6 +75,8 @@ struct openavx_output {
 
 	/* Guards lifecycle, configuration updates, and UI telemetry polling (never held by raw_video/raw_audio) */
 	pthread_mutex_t lock;
+	/* Guards stream pointer lifetime against concurrent raw_video/raw_audio sends during stop/destroy */
+	pthread_rwlock_t stream_rwlock;
 	oavx_stream_t *stream;
 
 	/* Configuration */
@@ -129,6 +131,10 @@ struct openavx_output {
 	volatile long local_dropped_frames;
 	uint64_t video_frames_sent;
 	uint64_t audio_frames_sent;
+	uint64_t stats_last_log_ns;
+	uint64_t stats_last_video;
+	uint64_t stats_last_audio;
+	uint64_t stats_last_bytes;
 
 	/* Cached telemetry & tally */
 	uint64_t last_total_bytes;
@@ -481,10 +487,12 @@ static void openavx_output_destroy(void *data)
 	os_atomic_store_bool(&out->active, false);
 
 	pthread_mutex_lock(&out->lock);
+	pthread_rwlock_wrlock(&out->stream_rwlock);
 	if (out->stream) {
 		oavx_stream_close(out->stream);
 		out->stream = NULL;
 	}
+	pthread_rwlock_unlock(&out->stream_rwlock);
 	pthread_mutex_unlock(&out->lock);
 
 	if (out->ctx) {
@@ -499,6 +507,7 @@ static void openavx_output_destroy(void *data)
 	bfree(out->failover_target);
 	bfree(out->uyvy_buf);
 	bfree(out->alpha_buf);
+	pthread_rwlock_destroy(&out->stream_rwlock);
 	pthread_mutex_destroy(&out->lock);
 	bfree(out);
 }
@@ -598,10 +607,17 @@ static void *openavx_output_create(obs_data_t *settings, obs_output_t *output)
 		bfree(out);
 		return NULL;
 	}
+	if (pthread_rwlock_init(&out->stream_rwlock, NULL) != 0) {
+		obs_log(LOG_ERROR, "[output] failed to initialize output stream rwlock");
+		pthread_mutex_destroy(&out->lock);
+		bfree(out);
+		return NULL;
+	}
 
 	out->ctx = oavx_context_create();
 	if (!out->ctx) {
 		obs_log(LOG_ERROR, "[output] failed to create OpenAVX context");
+		pthread_rwlock_destroy(&out->stream_rwlock);
 		pthread_mutex_destroy(&out->lock);
 		bfree(out);
 		return NULL;
@@ -852,6 +868,10 @@ static bool openavx_output_start(void *data)
 		name_copy, out->width, out->height, out->fps_num, out->fps_den,
 		get_video_format_name(out->wire_video_format), out->is_hdr ? " HDR" : "", codec_desc, audio_desc,
 		(int)transport, passphrase ? " [E2EE Encrypted]" : "");
+	out->stats_last_log_ns = os_gettime_ns();
+	out->stats_last_video = 0;
+	out->stats_last_audio = 0;
+	out->stats_last_bytes = 0;
 	return true;
 }
 
@@ -962,8 +982,10 @@ static void openavx_output_stop(void *data, uint64_t ts)
 		return;
 	}
 	snapshot_telemetry_locked(out, NULL);
+	pthread_rwlock_wrlock(&out->stream_rwlock);
 	oavx_stream_close(out->stream);
 	out->stream = NULL;
+	pthread_rwlock_unlock(&out->stream_rwlock);
 	uint64_t v_sent = out->video_frames_sent;
 	uint64_t a_sent = out->audio_frames_sent;
 	uint64_t bytes = out->last_total_bytes;
@@ -1054,10 +1076,44 @@ static void openavx_output_raw_video(void *data, struct video_data *frame)
 		}
 	}
 
-	if (oavx_stream_send_video(stream, &vf) == OAVX_SUCCESS)
-		out->video_frames_sent++;
-	else
-		os_atomic_inc_long(&out->local_dropped_frames);
+	pthread_rwlock_rdlock(&out->stream_rwlock);
+	stream = out->stream;
+	if (os_atomic_load_bool(&out->active) && stream) {
+		if (oavx_stream_send_video(stream, &vf) == OAVX_SUCCESS) {
+			out->video_frames_sent++;
+			if ((out->video_frames_sent % 30) == 0) {
+				uint64_t now_ns = os_gettime_ns();
+				if (out->stats_last_log_ns == 0) {
+					out->stats_last_log_ns = now_ns;
+				} else if (now_ns - out->stats_last_log_ns >= 5000000000ULL) {
+					double dt_s = (double)(now_ns - out->stats_last_log_ns) / 1000000000.0;
+					double v_fps = (double)(out->video_frames_sent - out->stats_last_video) / dt_s;
+					double a_fps = (double)(out->audio_frames_sent - out->stats_last_audio) / dt_s;
+					oavx_telemetry_t telem;
+					memset(&telem, 0, sizeof(telem));
+					oavx_stream_get_telemetry(stream, &telem);
+					double mbps = ((double)(telem.total_wire_bytes - out->stats_last_bytes) * 8.0) /
+						      (dt_s * 1000000.0);
+					int total_dropped = add_clamped_dropped(
+						telem.dropped_frames_total > 0 ? (uint64_t)telem.dropped_frames_total
+									       : 0ULL,
+						os_atomic_load_long(&out->local_dropped_frames));
+					obs_log(LOG_INFO,
+						"[output] stats: v_fps=%.2f a_fps=%.2f total_v=%" PRIu64
+						" dropped=%d mbps=%.2f congestion=%u",
+						v_fps, a_fps, out->video_frames_sent, total_dropped, mbps,
+						(unsigned)telem.congestion_level);
+					out->stats_last_log_ns = now_ns;
+					out->stats_last_video = out->video_frames_sent;
+					out->stats_last_audio = out->audio_frames_sent;
+					out->stats_last_bytes = telem.total_wire_bytes;
+				}
+			}
+		} else {
+			os_atomic_inc_long(&out->local_dropped_frames);
+		}
+	}
+	pthread_rwlock_unlock(&out->stream_rwlock);
 }
 
 static void openavx_output_raw_audio(void *data, struct audio_data *frames)
@@ -1089,8 +1145,13 @@ static void openavx_output_raw_audio(void *data, struct audio_data *frames)
 		af.planes[i] = frames->data[i];
 	}
 
-	if (oavx_stream_send_audio(stream, &af) == OAVX_SUCCESS)
-		out->audio_frames_sent++;
+	pthread_rwlock_rdlock(&out->stream_rwlock);
+	stream = out->stream;
+	if (os_atomic_load_bool(&out->active) && stream) {
+		if (oavx_stream_send_audio(stream, &af) == OAVX_SUCCESS)
+			out->audio_frames_sent++;
+	}
+	pthread_rwlock_unlock(&out->stream_rwlock);
 }
 
 static bool on_video_compression_modified(obs_properties_t *props, obs_property_t *property, obs_data_t *settings)
