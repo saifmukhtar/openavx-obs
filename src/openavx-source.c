@@ -201,6 +201,9 @@ struct openavx_source {
 	volatile long height;
 	uint64_t video_frames;
 	uint64_t audio_frames;
+	uint64_t stats_last_log_ns;
+	uint64_t stats_last_video;
+	uint64_t stats_last_audio;
 	bool has_pts_offset;
 	int64_t pts_offset_ns;
 	uint64_t last_pts_anchor_ns;
@@ -898,6 +901,24 @@ static void update_source_telem_status(struct openavx_source *src, oavx_stream_t
 		oavx_stream_get_telemetry(stream, &telem);
 		uint32_t w = (uint32_t)os_atomic_load_long(&src->width);
 		uint32_t h = (uint32_t)os_atomic_load_long(&src->height);
+		uint64_t now_ns = os_gettime_ns();
+		if (src->stats_last_log_ns == 0) {
+			src->stats_last_log_ns = now_ns;
+			src->stats_last_video = src->video_frames;
+			src->stats_last_audio = src->audio_frames;
+		} else if (now_ns - src->stats_last_log_ns >= 5000000000ULL) {
+			double dt_s = (double)(now_ns - src->stats_last_log_ns) / 1000000000.0;
+			double v_fps = (double)(src->video_frames - src->stats_last_video) / dt_s;
+			double a_fps = (double)(src->audio_frames - src->stats_last_audio) / dt_s;
+			obs_log(LOG_INFO,
+				"[source] stats: v_fps=%.2f a_fps=%.2f total_v=%" PRIu64
+				" res=%ux%u mbps=%.2f rtt_ms=%.2f dropped=%" PRId64,
+				v_fps, a_fps, src->video_frames, w, h, (double)telem.bitrate_mbps,
+				(double)telem.kernel_rtt_ms, (int64_t)telem.dropped_frames_total);
+			src->stats_last_log_ns = now_ns;
+			src->stats_last_video = src->video_frames;
+			src->stats_last_audio = src->audio_frames;
+		}
 		bool on_failover = oavx_stream_is_on_failover(stream);
 		bool rec_active = false;
 		oavx_stream_record_status(stream, &rec_active, NULL, NULL);
@@ -917,7 +938,7 @@ static void update_source_telem_status(struct openavx_source *src, oavx_stream_t
 				 on_failover ? " [FAILOVER]" : "", rec_active ? " [REC]" : "");
 		}
 	} else if (safe_ep[0]) {
-		snprintf(buf, sizeof(buf), "Connecting to %s...", safe_ep);
+		snprintf(buf, sizeof(buf), "Connecting to %.230s...", safe_ep);
 	} else {
 		snprintf(buf, sizeof(buf), "Waiting for stream discovery...");
 	}
